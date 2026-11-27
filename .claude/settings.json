@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Agent",
+      "Task",
+      "Read(./.local/**)",
+      "Edit(./.local/**)"
+    ]
+  }
+}

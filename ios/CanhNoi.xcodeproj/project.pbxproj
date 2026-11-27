@@ -1,0 +1,158 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 77;
+    objects = {
+        800000000000000000000001 = {
+            isa = PBXProject;
+            attributes = {
+                LastUpgradeCheck = 1600;
+                TargetAttributes = {800000000000000000000006 = {CreatedOnToolsVersion = 16.0; }; };
+            };
+            buildConfigurationList = 80000000000000000000000A;
+            compatibilityVersion = "Xcode 16.0";
+            developmentRegion = vi;
+            hasScannedForEncodings = 0;
+            knownRegions = (vi, en, Base,);
+            mainGroup = 800000000000000000000002;
+            packageReferences = (80000000000000000000000E, 80000000000000000000000F,);
+            preferredProjectObjectVersion = 77;
+            productRefGroup = 800000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (800000000000000000000006,);
+        };
+        800000000000000000000002 = {
+            isa = PBXGroup;
+            children = (800000000000000000000003, 800000000000000000000017, 800000000000000000000004,);
+            sourceTree = "<group>";
+        };
+        800000000000000000000003 = {
+            isa = PBXFileSystemSynchronizedRootGroup;
+            path = CanhNoi;
+            sourceTree = "<group>";
+        };
+        800000000000000000000004 = {
+            isa = PBXGroup;
+            children = (800000000000000000000005,);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        800000000000000000000005 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            includeInIndex = 0;
+            path = CanhNoi.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        800000000000000000000006 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 80000000000000000000000B;
+            buildPhases = (800000000000000000000007, 800000000000000000000008, 800000000000000000000009,);
+            buildRules = ();
+            dependencies = ();
+            fileSystemSynchronizedGroups = (800000000000000000000003,);
+            name = CanhNoi;
+            packageProductDependencies = (800000000000000000000010, 800000000000000000000011,);
+            productName = CanhNoi;
+            productReference = 800000000000000000000005;
+            productType = "com.apple.product-type.application";
+        };
+        800000000000000000000007 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        800000000000000000000008 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = (800000000000000000000012, 800000000000000000000013,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        800000000000000000000009 = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        80000000000000000000000A = {
+            isa = XCConfigurationList;
+            buildConfigurations = (80000000000000000000000C, 80000000000000000000000D,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        80000000000000000000000B = {
+            isa = XCConfigurationList;
+            buildConfigurations = (800000000000000000000014, 800000000000000000000015,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        80000000000000000000000C = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                DEBUG_INFORMATION_FORMAT = dwarf;
+                ENABLE_TESTABILITY = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SDKROOT = iphoneos;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            };
+            name = Debug;
+        };
+        80000000000000000000000D = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+            };
+            name = Release;
+        };
+        80000000000000000000000E = { isa = XCLocalSwiftPackageReference; relativePath = MonitorCore; };
+        80000000000000000000000F = {
+            isa = XCRemoteSwiftPackageReference;
+            repositoryURL = "https://github.com/stasel/WebRTC.git";
+            requirement = { kind = exactVersion; version = 157.0.0; };
+        };
+        800000000000000000000010 = { isa = XCSwiftPackageProductDependency; package = 80000000000000000000000E; productName = MonitorCore; };
+        800000000000000000000011 = { isa = XCSwiftPackageProductDependency; package = 80000000000000000000000F; productName = WebRTC; };
+        800000000000000000000012 = { isa = PBXBuildFile; productRef = 800000000000000000000010; };
+        800000000000000000000013 = { isa = PBXBuildFile; productRef = 800000000000000000000011; };
+        800000000000000000000014 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = 800000000000000000000016;
+            buildSettings = {};
+            name = Debug;
+        };
+        800000000000000000000015 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = 800000000000000000000016;
+            buildSettings = {};
+            name = Release;
+        };
+        800000000000000000000016 = {
+            isa = PBXFileReference;
+            lastKnownFileType = text.xcconfig;
+            path = App.xcconfig;
+            sourceTree = "<group>";
+        };
+        800000000000000000000017 = {
+            isa = PBXGroup;
+            children = (800000000000000000000016, 800000000000000000000018,);
+            path = Configuration;
+            sourceTree = "<group>";
+        };
+        800000000000000000000018 = {
+            isa = PBXFileReference;
+            lastKnownFileType = text.plist.xml;
+            path = Info.plist;
+            sourceTree = "<group>";
+        };
+    };
+    rootObject = 800000000000000000000001;
+}

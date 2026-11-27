@@ -1,0 +1,349 @@
+{
+  "D:\\DuAnTreEm\\.local\\infant-research\\yolo11n-pose.pt": {
+    "latency_p50_p95_ms": [
+      91.5,
+      135.9
+    ],
+    "availability": {
+      "CDC|other|torso_ok": 3,
+      "CDC|other|total": 3,
+      "CDC|prone|torso_ok": 4,
+      "CDC|prone|total": 4,
+      "CDC-roll|prone|torso_ok": 1,
+      "CDC-roll|prone|total": 1,
+      "CDC-roll|side|torso_ok": 3,
+      "CDC-roll|side|total": 4,
+      "CDC-roll|supine|torso_ok": 1,
+      "CDC-roll|supine|total": 2,
+      "CribHD-C|prone|torso_ok": 4,
+      "CribHD-C|prone|total": 4,
+      "CribHD-C|supine|torso_ok": 33,
+      "CribHD-C|supine|total": 34,
+      "SMaL/cover1|side|torso_ok": 159,
+      "SMaL/cover1|side|total": 200,
+      "SMaL/cover1|supine|torso_ok": 65,
+      "SMaL/cover1|supine|total": 100,
+      "SMaL/cover2|side|torso_ok": 48,
+      "SMaL/cover2|side|total": 200,
+      "SMaL/cover2|supine|torso_ok": 12,
+      "SMaL/cover2|supine|total": 100,
+      "SMaL/uncovered|side|torso_ok": 197,
+      "SMaL/uncovered|side|total": 200,
+      "SMaL/uncovered|supine|torso_ok": 98,
+      "SMaL/uncovered|supine|total": 100
+    },
+    "chirality": {
+      "CDC|other|pos(supine_like)": 3,
+      "CDC|prone|pos(supine_like)": 4,
+      "CDC-roll|prone|neg(prone_like)": 1,
+      "CDC-roll|side|narrow(side_like)": 1,
+      "CDC-roll|side|neg(prone_like)": 1,
+      "CDC-roll|side|pos(supine_like)": 1,
+      "CDC-roll|supine|pos(supine_like)": 1,
+      "CribHD-C|prone|neg(prone_like)": 4,
+      "CribHD-C|supine|narrow(side_like)": 1,
+      "CribHD-C|supine|neg(prone_like)": 3,
+      "CribHD-C|supine|pos(supine_like)": 29,
+      "SMaL|side|narrow(side_like)": 43,
+      "SMaL|side|neg(prone_like)": 110,
+      "SMaL|side|pos(supine_like)": 251,
+      "SMaL|supine|narrow(side_like)": 8,
+      "SMaL|supine|neg(prone_like)": 14,
+      "SMaL|supine|pos(supine_like)": 153
+    },
+    "lodo": {
+      "CDC": {
+        "0.5": {
+          "CDC|other->supine": 3,
+          "CDC|prone->side": 1,
+          "CDC|prone->supine": 3,
+          "SMaL|side->prone": 2,
+          "SMaL|side->side": 169,
+          "SMaL|side->supine": 36,
+          "SMaL|supine->prone": 1,
+          "SMaL|supine->side": 21,
+          "SMaL|supine->supine": 67
+        },
+        "0.7": {
+          "CDC|other->supine": 3,
+          "CDC|prone->supine": 2,
+          "CDC|prone->unknown": 2,
+          "SMaL|side->prone": 2,
+          "SMaL|side->side": 149,
+          "SMaL|side->supine": 28,
+          "SMaL|side->unknown": 28,
+          "SMaL|supine->prone": 1,
+          "SMaL|supine->side": 15,
+          "SMaL|supine->supine": 63,
+          "SMaL|supine->unknown": 10
+        },
+        "0.85": {
+          "CDC|other->supine": 3,
+          "CDC|prone->supine": 2,
+          "CDC|prone->unknown": 2,
+          "SMaL|side->side": 122,
+          "SMaL|side->supine": 17,
+          "SMaL|side->unknown": 68,
+          "SMaL|supine->prone": 1,
+          "SMaL|supine->side": 9,
+          "SMaL|supine->supine": 51,
+          "SMaL|supine->unknown": 28
+        }
+      },
+      "CribHD-C": {
+        "0.5": {
+          "CribHD-C|prone->side": 4,
+          "CribHD-C|supine->prone": 2,
+          "CribHD-C|supine->side": 5,
+          "CribHD-C|supine->supine": 25,
+          "CribHD-C|supine->unknown": 1,
+          "SMaL|side->prone": 4,
+          "SMaL|side->side": 161,
+          "SMaL|side->supine": 41,
+          "SMaL|side->unknown": 1,
+          "SMaL|supine->side": 19,
+          "SMaL|supine->supine": 69,
+          "SMaL|supine->unknown": 1
+        },
+        "0.7": {
+          "CribHD-C|prone->side": 3,
+          "CribHD-C|prone->unknown": 1,
+          "CribHD-C|supine->side": 5,
+          "CribHD-C|supine->supine": 23,
+          "CribHD-C|supine->unknown": 5,
+          "SMaL|side->prone": 2,
+          "SMaL|side->side": 146,
+          "SMaL|side->supine": 26,
+          "SMaL|side->unknown": 33,
+          "SMaL|supine->side": 14,
+          "SMaL|supine->supine": 65,
+          "SMaL|supine->unknown": 10
+        },
+        "0.85": {
+          "CribHD-C|prone->side": 3,
+          "CribHD-C|prone->unknown": 1,
+          "CribHD-C|supine->side": 4,
+          "CribHD-C|supine->supine": 19,
+          "CribHD-C|supine->unknown": 10,
+          "SMaL|side->prone": 1,
+          "SMaL|side->side": 123,
+          "SMaL|side->supine": 16,
+          "SMaL|side->unknown": 67,
+          "SMaL|supine->side": 8,
+          "SMaL|supine->supine": 54,
+          "SMaL|supine->unknown": 27
+        }
+      },
+      "CDC-roll": {
+        "0.5": {
+          "CDC-roll|prone->prone": 1,
+          "CDC-roll|side->side": 3,
+          "CDC-roll|supine->supine": 1,
+          "SMaL|side->prone": 4,
+          "SMaL|side->side": 163,
+          "SMaL|side->supine": 38,
+          "SMaL|side->unknown": 2,
+          "SMaL|supine->prone": 4,
+          "SMaL|supine->side": 20,
+          "SMaL|supine->supine": 65
+        },
+        "0.7": {
+          "CDC-roll|prone->prone": 1,
+          "CDC-roll|side->side": 3,
+          "CDC-roll|supine->supine": 1,
+          "SMaL|side->prone": 4,
+          "SMaL|side->side": 148,
+          "SMaL|side->supine": 26,
+          "SMaL|side->unknown": 29,
+          "SMaL|supine->prone": 3,
+          "SMaL|supine->side": 16,
+          "SMaL|supine->supine": 59,
+          "SMaL|supine->unknown": 11
+        },
+        "0.85": {
+          "CDC-roll|prone->prone": 1,
+          "CDC-roll|side->side": 3,
+          "CDC-roll|supine->supine": 1,
+          "SMaL|side->prone": 2,
+          "SMaL|side->side": 124,
+          "SMaL|side->supine": 16,
+          "SMaL|side->unknown": 65,
+          "SMaL|supine->prone": 1,
+          "SMaL|supine->side": 13,
+          "SMaL|supine->supine": 44,
+          "SMaL|supine->unknown": 31
+        }
+      }
+    }
+  },
+  "D:\\DuAnTreEm\\.local\\infant-research\\yolo11s-pose.pt": {
+    "latency_p50_p95_ms": [
+      176.4,
+      317.2
+    ],
+    "availability": {
+      "CDC|other|torso_ok": 3,
+      "CDC|other|total": 3,
+      "CDC|prone|torso_ok": 4,
+      "CDC|prone|total": 4,
+      "CDC-roll|prone|torso_ok": 1,
+      "CDC-roll|prone|total": 1,
+      "CDC-roll|side|torso_ok": 4,
+      "CDC-roll|side|total": 4,
+      "CDC-roll|supine|total": 2,
+      "CribHD-C|prone|torso_ok": 4,
+      "CribHD-C|prone|total": 4,
+      "CribHD-C|supine|torso_ok": 32,
+      "CribHD-C|supine|total": 34,
+      "SMaL/cover1|side|torso_ok": 131,
+      "SMaL/cover1|side|total": 200,
+      "SMaL/cover1|supine|torso_ok": 50,
+      "SMaL/cover1|supine|total": 100,
+      "SMaL/cover2|side|torso_ok": 49,
+      "SMaL/cover2|side|total": 200,
+      "SMaL/cover2|supine|torso_ok": 15,
+      "SMaL/cover2|supine|total": 100,
+      "SMaL/uncovered|side|torso_ok": 196,
+      "SMaL/uncovered|side|total": 200,
+      "SMaL/uncovered|supine|torso_ok": 99,
+      "SMaL/uncovered|supine|total": 100
+    },
+    "chirality": {
+      "CDC|other|pos(supine_like)": 3,
+      "CDC|prone|pos(supine_like)": 4,
+      "CDC-roll|prone|neg(prone_like)": 1,
+      "CDC-roll|side|narrow(side_like)": 1,
+      "CDC-roll|side|neg(prone_like)": 3,
+      "CribHD-C|prone|neg(prone_like)": 4,
+      "CribHD-C|supine|pos(supine_like)": 32,
+      "SMaL|side|narrow(side_like)": 37,
+      "SMaL|side|neg(prone_like)": 43,
+      "SMaL|side|pos(supine_like)": 296,
+      "SMaL|supine|narrow(side_like)": 3,
+      "SMaL|supine|neg(prone_like)": 6,
+      "SMaL|supine|pos(supine_like)": 155
+    },
+    "lodo": {
+      "CDC": {
+        "0.5": {
+          "CDC|other->supine": 3,
+          "CDC|prone->side": 1,
+          "CDC|prone->supine": 3,
+          "SMaL|side->side": 157,
+          "SMaL|side->supine": 24,
+          "SMaL|side->unknown": 2,
+          "SMaL|supine->side": 16,
+          "SMaL|supine->supine": 64
+        },
+        "0.7": {
+          "CDC|other->supine": 2,
+          "CDC|other->unknown": 1,
+          "CDC|prone->side": 1,
+          "CDC|prone->supine": 1,
+          "CDC|prone->unknown": 2,
+          "SMaL|side->side": 145,
+          "SMaL|side->supine": 19,
+          "SMaL|side->unknown": 19,
+          "SMaL|supine->side": 10,
+          "SMaL|supine->supine": 58,
+          "SMaL|supine->unknown": 12
+        },
+        "0.85": {
+          "CDC|other->supine": 2,
+          "CDC|other->unknown": 1,
+          "CDC|prone->side": 1,
+          "CDC|prone->supine": 1,
+          "CDC|prone->unknown": 2,
+          "SMaL|side->side": 125,
+          "SMaL|side->supine": 10,
+          "SMaL|side->unknown": 48,
+          "SMaL|supine->side": 8,
+          "SMaL|supine->supine": 49,
+          "SMaL|supine->unknown": 23
+        }
+      },
+      "CribHD-C": {
+        "0.5": {
+          "CribHD-C|prone->prone": 3,
+          "CribHD-C|prone->side": 1,
+          "CribHD-C|supine->side": 4,
+          "CribHD-C|supine->supine": 28,
+          "SMaL|side->prone": 2,
+          "SMaL|side->side": 150,
+          "SMaL|side->supine": 25,
+          "SMaL|side->unknown": 6,
+          "SMaL|supine->prone": 2,
+          "SMaL|supine->side": 14,
+          "SMaL|supine->supine": 63,
+          "SMaL|supine->unknown": 1
+        },
+        "0.7": {
+          "CribHD-C|prone->prone": 2,
+          "CribHD-C|prone->unknown": 2,
+          "CribHD-C|supine->side": 3,
+          "CribHD-C|supine->supine": 28,
+          "CribHD-C|supine->unknown": 1,
+          "SMaL|side->prone": 1,
+          "SMaL|side->side": 140,
+          "SMaL|side->supine": 16,
+          "SMaL|side->unknown": 26,
+          "SMaL|supine->prone": 2,
+          "SMaL|supine->side": 8,
+          "SMaL|supine->supine": 55,
+          "SMaL|supine->unknown": 15
+        },
+        "0.85": {
+          "CribHD-C|prone->prone": 2,
+          "CribHD-C|prone->unknown": 2,
+          "CribHD-C|supine->side": 1,
+          "CribHD-C|supine->supine": 28,
+          "CribHD-C|supine->unknown": 3,
+          "SMaL|side->prone": 1,
+          "SMaL|side->side": 123,
+          "SMaL|side->supine": 9,
+          "SMaL|side->unknown": 50,
+          "SMaL|supine->side": 6,
+          "SMaL|supine->supine": 51,
+          "SMaL|supine->unknown": 23
+        }
+      },
+      "CDC-roll": {
+        "0.5": {
+          "CDC-roll|prone->prone": 1,
+          "CDC-roll|side->side": 4,
+          "SMaL|side->prone": 5,
+          "SMaL|side->side": 153,
+          "SMaL|side->supine": 23,
+          "SMaL|side->unknown": 2,
+          "SMaL|supine->prone": 3,
+          "SMaL|supine->side": 13,
+          "SMaL|supine->supine": 63,
+          "SMaL|supine->unknown": 1
+        },
+        "0.7": {
+          "CDC-roll|prone->unknown": 1,
+          "CDC-roll|side->side": 4,
+          "SMaL|side->prone": 1,
+          "SMaL|side->side": 142,
+          "SMaL|side->supine": 12,
+          "SMaL|side->unknown": 28,
+          "SMaL|supine->prone": 3,
+          "SMaL|supine->side": 9,
+          "SMaL|supine->supine": 54,
+          "SMaL|supine->unknown": 14
+        },
+        "0.85": {
+          "CDC-roll|prone->unknown": 1,
+          "CDC-roll|side->side": 4,
+          "SMaL|side->side": 123,
+          "SMaL|side->supine": 8,
+          "SMaL|side->unknown": 52,
+          "SMaL|supine->prone": 2,
+          "SMaL|supine->side": 6,
+          "SMaL|supine->supine": 48,
+          "SMaL|supine->unknown": 24
+        }
+      }
+    }
+  }
+}

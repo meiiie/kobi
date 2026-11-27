@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f1f7ff">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/app-icon-192.png">
+  <link rel="apple-touch-icon" href="/app-icon-192.png">
+  <title>KoBi</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="wordmark" href="/"><img class="brand-mark" src="/app-icon-192.png" alt="" width="36" height="36"><span>KoBi<small>Neko Core</small></span></a>
+      <nav aria-label="Vai trò thiết bị"><a id="watch-nav" href="/">Xem camera</a><a id="source-nav" href="/capture">Nguồn camera</a></nav>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="page-title">
+      <div><h1 id="title">Xem camera</h1><p id="subtitle">Theo dõi hình ảnh và trạng thái kết nối.</p></div>
+      <p class="local-note"><span aria-hidden="true"></span>Mạng nội bộ</p>
+    </div>
+
+    <div class="workspace">
+      <section class="monitor" aria-label="Màn hình camera">
+        <div class="monitor-head">
+          <div><h2 id="camera-label">Camera</h2><p id="frame-time">Chưa có khung hình</p></div>
+          <div id="state" class="state" data-state="idle" role="status"><span aria-hidden="true"></span><b>Chưa kết nối</b></div>
+        </div>
+        <div id="viewport" class="viewport">
+          <video id="video" autoplay playsinline muted aria-label="Hình ảnh camera"></video>
+          <canvas id="pose-overlay" aria-hidden="true" hidden></canvas>
+          <div id="cover" class="cover">
+            <span class="cover-icon" aria-hidden="true"></span>
+            <b id="cover-title">Chưa có hình ảnh</b>
+            <span id="cover-text">Kết nối nguồn camera.</span>
+          </div>
+          <span id="quality" class="feed-label quality" hidden>Hình không đủ rõ</span>
+          <span id="face-quality" class="feed-label quality" hidden>Chưa theo dõi được mũi và mắt</span>
+          <div id="region" aria-hidden="true" hidden></div>
+        </div>
+        <div class="toolbar">
+          <button id="file-pause" type="button" hidden>Tạm dừng</button>
+          <button id="mute" type="button" disabled>Bật tiếng</button>
+          <button id="analyze-audio" type="button" aria-pressed="false" disabled hidden>Phân tích tiếng khóc</button>
+          <button id="pose" type="button" aria-pressed="false" disabled hidden>Theo dõi mặt và thân</button>
+          <button id="roi" type="button" disabled>Chọn vùng</button>
+          <button id="record" type="button" disabled>Ghi đoạn 8 giây</button>
+          <button id="fullscreen" type="button">Toàn màn hình</button>
+          <button id="disconnect" class="stop" type="button" disabled>Ngắt kết nối</button>
+        </div>
+      </section>
+
+      <aside class="side" aria-label="Cài đặt và sự kiện">
+        <section class="panel" aria-labelledby="connect-title">
+          <h2 id="connect-title">Kết nối</h2>
+          <p id="connect-hint">Đang đọc cấu hình cục bộ…</p>
+          <div id="file-controls" hidden>
+            <input id="file" type="file" accept="video/*,.mkv,.mov" hidden>
+            <button class="primary" id="choose-file" type="button">Chọn video</button>
+          </div>
+          <form id="connect-form">
+            <label id="key-label" hidden>Khóa truy cập<input id="key" type="password" autocomplete="off" spellcheck="false"></label>
+            <label id="microphone-label" class="check" hidden><input id="microphone" type="checkbox">Phát kèm âm thanh</label>
+            <button class="primary" id="connect" type="submit" disabled>Kết nối</button>
+          </form>
+          <p id="problem" role="alert" hidden></p>
+        </section>
+        <details id="review" class="panel" hidden>
+          <summary>Đánh dấu trong video</summary>
+          <label class="filter"><span>Quan sát của bạn</span><select id="observation"></select></label>
+          <button id="mark-observation" type="button" disabled>Ghi mốc</button>
+          <button id="export-marks" type="button" hidden>Tải nhật ký video</button>
+        </details>
+        <section class="panel" id="journal" aria-labelledby="journal-title">
+          <div class="panel-head"><h2 id="journal-title">Nhật ký</h2></div>
+          <label class="check"><input id="alerts" type="checkbox" checked>Báo mất hình khi đang xem</label>
+          <label id="cry-alert-label" class="check" hidden><input id="cry-alert" type="checkbox" checked>Báo khi tín hiệu khóc lặp lại</label>
+          <label class="filter"><span>Loại sự kiện</span><select id="filter"><option value="">Tất cả</option></select></label>
+          <label class="filter"><span>Ngày</span><input id="day" type="date"></label>
+          <p id="empty">Chưa có sự kiện.</p>
+          <ol id="events" aria-label="Sự kiện mới nhất"></ol>
+          <button class="plain" id="clear" type="button" hidden>Xóa nhật ký</button>
+        </section>
+      </aside>
+    </div>
+    <details id="diagnostics" class="diagnostics">
+      <summary>Thông tin kết nối</summary>
+      <dl><dt>Đường truyền</dt><dd id="transport">Chưa kết nối</dd><dt>Khung đã thấy</dt><dd id="frames">0</dd><dt>Giải mã / bỏ khung</dt><dd id="codec">Chưa có số liệu</dd><dt>Âm thanh</dt><dd id="audio-state">Chưa có dữ liệu</dd></dl>
+    </details>
+
+  </main>
+  <dialog id="replay"><form method="dialog"><button>Đóng đoạn xem lại</button></form><video controls playsinline></video></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

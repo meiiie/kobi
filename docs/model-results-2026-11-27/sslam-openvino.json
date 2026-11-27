@@ -1,0 +1,8 @@
+{
+  "xml_sha256": "4a248e6286c7a98e5a664a04475d8745442bd2bf4fccc304e4a8d0639fb93caf",
+  "bin_sha256": "a4289e66190249e5315eb17a212bc44cc7ab37718075f07f746c240fa900780b",
+  "bin_mb": 171.48,
+  "max_abs_diff_vs_fp32": 1.1874362826347351e-08,
+  "latency_p50_ms": 209.1,
+  "latency_p95_ms": 213.7
+}

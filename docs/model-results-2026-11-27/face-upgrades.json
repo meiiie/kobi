@@ -1,0 +1,272 @@
+{
+  "yunet_320": {
+    "coco_dev_fp": "0/33",
+    "coco_test_fp": "0/32",
+    "infanface": {
+      "all": {
+        "n": 200,
+        "hit": 137,
+        "unique": 137
+      },
+      "tilted": {
+        "n": 73,
+        "hit": 36,
+        "unique": 36
+      },
+      "occluded": {
+        "n": 28,
+        "hit": 19,
+        "unique": 19
+      },
+      "turned": {
+        "n": 25,
+        "hit": 11,
+        "unique": 11
+      }
+    },
+    "inf_p50_p95_ms": [
+      32.4,
+      50.8
+    ],
+    "cribhdc": {
+      "visible": 15,
+      "visible_box": 3,
+      "visible_matched": 3,
+      "uncertain": 2,
+      "uncertain_box": 0,
+      "away": 2,
+      "away_box": 0,
+      "cover": 5,
+      "cover_box": 0
+    },
+    "crib_p50_p95_ms": [
+      64.9,
+      77.6
+    ]
+  },
+  "yunet_480": {
+    "coco_dev_fp": "0/33",
+    "coco_test_fp": "0/32",
+    "infanface": {
+      "all": {
+        "n": 200,
+        "hit": 154,
+        "unique": 154
+      },
+      "tilted": {
+        "n": 73,
+        "hit": 43,
+        "unique": 43
+      },
+      "occluded": {
+        "n": 28,
+        "hit": 20,
+        "unique": 20
+      },
+      "turned": {
+        "n": 25,
+        "hit": 12,
+        "unique": 12
+      }
+    },
+    "inf_p50_p95_ms": [
+      56.4,
+      73.4
+    ],
+    "cribhdc": {
+      "visible": 15,
+      "visible_box": 6,
+      "visible_matched": 6,
+      "uncertain": 2,
+      "uncertain_box": 0,
+      "away": 2,
+      "away_box": 0,
+      "cover": 5,
+      "cover_box": 0
+    },
+    "crib_p50_p95_ms": [
+      79.5,
+      93.0
+    ]
+  },
+  "yunet_640": {
+    "coco_dev_fp": "0/33",
+    "coco_test_fp": "0/32",
+    "infanface": {
+      "all": {
+        "n": 200,
+        "hit": 155,
+        "unique": 155
+      },
+      "tilted": {
+        "n": 73,
+        "hit": 46,
+        "unique": 46
+      },
+      "occluded": {
+        "n": 28,
+        "hit": 21,
+        "unique": 21
+      },
+      "turned": {
+        "n": 25,
+        "hit": 12,
+        "unique": 12
+      }
+    },
+    "inf_p50_p95_ms": [
+      92.7,
+      128.0
+    ],
+    "cribhdc": {
+      "visible": 15,
+      "visible_box": 6,
+      "visible_matched": 6,
+      "uncertain": 2,
+      "uncertain_box": 0,
+      "away": 2,
+      "away_box": 0,
+      "cover": 5,
+      "cover_box": 0
+    },
+    "crib_p50_p95_ms": [
+      121.7,
+      152.8
+    ]
+  },
+  "yunet_320_fb640_t90": {
+    "coco_dev_fp": "0/33",
+    "coco_test_fp": "0/32",
+    "infanface": {
+      "all": {
+        "n": 200,
+        "hit": 170,
+        "unique": 170
+      },
+      "tilted": {
+        "n": 73,
+        "hit": 51,
+        "unique": 51
+      },
+      "occluded": {
+        "n": 28,
+        "hit": 24,
+        "unique": 24
+      },
+      "turned": {
+        "n": 25,
+        "hit": 15,
+        "unique": 15
+      }
+    },
+    "inf_p50_p95_ms": [
+      34.9,
+      150.6
+    ],
+    "cribhdc": {
+      "visible": 15,
+      "visible_box": 6,
+      "visible_matched": 6,
+      "uncertain": 2,
+      "uncertain_box": 0,
+      "away": 2,
+      "away_box": 0,
+      "cover": 5,
+      "cover_box": 0
+    },
+    "crib_p50_p95_ms": [
+      184.2,
+      210.1
+    ]
+  },
+  "yunet_320_fb640_t92": {
+    "coco_dev_fp": "0/33",
+    "coco_test_fp": "0/32",
+    "infanface": {
+      "all": {
+        "n": 200,
+        "hit": 145,
+        "unique": 145
+      },
+      "tilted": {
+        "n": 73,
+        "hit": 38,
+        "unique": 38
+      },
+      "occluded": {
+        "n": 28,
+        "hit": 19,
+        "unique": 19
+      },
+      "turned": {
+        "n": 25,
+        "hit": 12,
+        "unique": 12
+      }
+    },
+    "inf_p50_p95_ms": [
+      63.7,
+      312.6
+    ],
+    "cribhdc": {
+      "visible": 15,
+      "visible_box": 5,
+      "visible_matched": 5,
+      "uncertain": 2,
+      "uncertain_box": 0,
+      "away": 2,
+      "away_box": 0,
+      "cover": 5,
+      "cover_box": 0
+    },
+    "crib_p50_p95_ms": [
+      319.3,
+      443.8
+    ]
+  },
+  "yunet_320_fb_pinto": {
+    "coco_dev_fp": "0/33",
+    "coco_test_fp": "0/32",
+    "infanface": {
+      "all": {
+        "n": 200,
+        "hit": 159,
+        "unique": 159
+      },
+      "tilted": {
+        "n": 73,
+        "hit": 43,
+        "unique": 43
+      },
+      "occluded": {
+        "n": 28,
+        "hit": 22,
+        "unique": 22
+      },
+      "turned": {
+        "n": 25,
+        "hit": 13,
+        "unique": 13
+      }
+    },
+    "inf_p50_p95_ms": [
+      66.3,
+      393.7
+    ],
+    "cribhdc": {
+      "visible": 15,
+      "visible_box": 7,
+      "visible_matched": 7,
+      "uncertain": 2,
+      "uncertain_box": 0,
+      "away": 2,
+      "away_box": 0,
+      "cover": 5,
+      "cover_box": 0
+    },
+    "crib_p50_p95_ms": [
+      369.0,
+      443.2
+    ]
+  }
+}

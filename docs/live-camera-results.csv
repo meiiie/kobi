@@ -1,0 +1,42 @@
+video_id,dataset,label,sha256,duration_s,elapsed_s,source_start_s,source_end_s,cry_journal,observed_toasts_s,first_in_interval_delay_s,outcome,attempts,yamnet_requests,beats_requests,movenet_requests,yunet_requests
+0PRVVZXqqv4,ave,"Male speech, man speaking",fe89cca3066a7635c59e846ad3afe573b140852cb4d6cff181ac938569c5beb4,10.046,10.053,1,10,0,,,control-quiet,1,23,21,8,8
+-en7GAdXAQk,ave,"Male speech, man speaking",b6653e6b3b7a518c6144f4b846162e991caf767fca5a7792308fb8f2d4b819c8,10.046,10.045,0,8,0,,,control-quiet,1,24,22,42,42
+0vJPhb4hqUw,ave,"Male speech, man speaking",424c0c315353470c18f209b7bfef6b208a2b9034de4adb9ee78c276658a6ca40,10.046,10.046,0,3,0,,,control-quiet,1,25,23,43,43
+88hi2RUL7UE,ave,Bark,bec8d62e9dcd7b6efe4dafa1412785dea88b45674f30fe8b2abe97215642fa3d,10,10.007,0,4,0,,,control-quiet,1,25,23,43,43
+41TTeZMRpzs,ave,Bark,eec5bf75edfb981fa8c1707e3d1654b54f6769a231c73d787145578d99960165,10.046,10.051,0,2,0,,,control-quiet,1,25,23,42,42
+C36VKCXQT3c,ave,Bark,0a28e0ea7457287855a6198717f36cf79bafc6cb83e731a0b4825f420990965e,10.043,10.032,3,5,0,,,control-quiet,1,25,23,43,43
+10WAJUeI3vo,ave,"Female speech, woman speaking",f3b1343b14c2a3424a334ba846344e171578b136e4fc40ae3bce9c7b0a037b7d,10,10.007,0,10,0,,,control-quiet,1,25,20,42,42
+-A8vyL66iIU,ave,"Female speech, woman speaking",24be2102f92da0bff23df35f794b20501fe258eaea3c4a9bd237c46582286323,10.054,10.044,0,10,0,,,control-quiet,1,26,23,36,36
+1PtJ6jckef0,ave,"Female speech, woman speaking",19c3e7c81f4fbdaaa18c32b1532b8ee70dfc340e057be4dae839d10b23487c76,10,10.001,3,10,0,,,control-quiet,1,24,20,32,32
+9GmZFnAJsjE,ave,Frying (food),f318fe1d89e2bc5eef95b7386e1c011104529fea3e496c65776fbf7118b52897,10.01,10.011,0,10,0,,,control-quiet,1,25,21,42,42
+7n4LwRcCA6I,ave,Frying (food),d6db19f664b1fcb2b15f865f20abf3603be902a6d7848979b5d96bc686914ff2,10,10.007,0,10,0,,,control-quiet,2,22,21,36,36
+8HbKrFYTWI4,ave,Frying (food),0fbc2f65ddf5651170fe4203475646b30a7dc7d8da2923db3b1d878fd390c595,10.01,10.011,4,10,0,,,control-quiet,1,24,22,43,43
+29btFLxZNs4,ave,"Baby cry, infant cry",7e3ab5828ff25e0406f7382ddb0c4a61524c7d7ba0aef1018f11f23a837a42af,10,10.006,0,10,1,2.265,2.265,inside,1,24,22,42,42
+2ULEIoRKW_Q,ave,"Baby cry, infant cry",f8167342a8be3cc8ec5a8aef27b6afc14a7c0135c5b3e6573bb7dfc982dbf053,10.01,10.017,0,10,1,2.024,2.024,inside,1,25,23,42,42
+2hZ8I2fqG9k,ave,"Baby cry, infant cry",3b003ebc384ea1402283ec0712f7f50e4e8901c189e65a3deb4f4f6c81b6cbb5,10,10.0,0,10,1,2.534,2.534,inside,1,24,22,42,42
+2gZWXqZK18E,ave,"Baby cry, infant cry",70630d7d99f304ebfe7d793163f93aabbb906f5acf691f1ac57aac706005af0d,10,10.02,3,10,1,5.204,2.204,inside,1,24,22,43,43
+0D5CBzE1trY,ave,"Baby cry, infant cry",10f8dbd0702cb51c3f32231dd2eeca2122751034d49b1b9e1deb76c9eca7a628,10.01,10.006,0,2,1,4.837,,outside,1,24,22,43,43
+4EK_G7Kn8yU,ave,"Baby cry, infant cry",f8b7cd9823d08ed6ae0c0080e25cc051e016cdcdc6a221f8e6526768a85eeb1a,10.01,10.008,0,10,0,,,miss,1,24,22,44,44
+2NO6vZMwCe0,ave,"Baby cry, infant cry",0e01dfeac311bbe13218bb011086c91a42e29b38fbd3909e80857d418a5bca8c,10.01,10.008,0,4,1,3.259,3.259,inside,1,25,23,43,43
+4V3TFiHFqDc,ave,"Baby cry, infant cry",d11c17f922051fb17f166e791a163b08e1d5800e39f251f3fe386d6cb5afdee3,10.01,10.011,0,10,1,2.467,2.467,inside,1,24,22,42,42
+0iaK9Evi2_U,ave,Cat,398d27aa6591ea8e9b2fbeffa54915d82d47bee911a4dc7a45e0387ee3cff385,10.01,10.013,3,7,0,,,control-quiet,1,24,22,43,43
+0cH_NlhhMAs,ave,Cat,f5994a73b9cac981441034e5cffa74731c316e5e89a3fb5b36409bc39baf5129,10.012,10.013,2,5,0,,,control-quiet,1,25,23,43,43
+-vSHHbZKMXg,ave,Cat,cde5aea06c0cbbfd19f8a46dc5414badc1effc93d183830539d12931efe2cc37,10.01,10.009,3,6,0,,,control-quiet,1,24,22,43,43
+04zOu5UFyo0,ave,Toilet flush,00faf308a0bf41454d2215a6f086d0b3e136b3a629396eff5c03dde43407bb17,10,9.998,6,10,0,,,control-quiet,1,24,22,42,42
+3FtIudGgafQ,ave,Toilet flush,7e468625cb043e38259b38b335af050f247e558ca9fef5061ead383265e67d14,10,10.001,7,9,0,,,control-quiet,1,24,22,42,42
+0suFvKAWJnU,ave,Toilet flush,aae3677ff20d5cb10d0bad1997cf5fbdb77dbede21c9ebe1b971067d489eff7d,10.008,10.01,0,6,0,,,control-quiet,1,25,23,43,43
+-1aWxeEKXZw,ave,"Baby cry, infant cry",cdc9dba1636ba5211c21d173da6ff6af8e66bdad06d163fe856a005d6db616d7,10.006,10.01,1,8,1,2.391,1.391,inside,1,24,22,43,43
+-AdbnNnQaEw,ave,"Baby cry, infant cry",b5af523fd285a29a1289bcfcb59e7aed1686c942a25e7c789832dc1dfd5276ae,10,10.01,3,10,1,5.399,2.399,inside,1,24,22,43,43
+2YRktz9U1EQ,ave,"Baby cry, infant cry",522ea3386ef53231acd7acad7d3397b75264c6db84e8d8468c06e3ad4f17e9c8,10,10.007,0,10,1,3.045,3.045,inside,1,24,22,42,42
+74VQWcrpNds,ave,"Baby cry, infant cry",cffe2442364721b1208c56c83a3d6250219a16d068d0d1b32ec2479371a8b084,10.006,10.008,0,10,1,2.564,2.564,inside,1,24,22,42,42
+4orMS_t1saU,ave,"Baby cry, infant cry",74c6219439b30b0d59656069999b332f7518e3b53233ac434eaf556f8a821666,10,10.006,0,6,1,2.581,2.581,inside,1,24,22,42,42
+25t5NYcGAb0,ave,"Baby cry, infant cry",78ed12bb5a07d3667e1bec5e4b36ff651b095e08c2fe1bf3808063cf2934a4d2,10.01,10.01,8,10,1,10.67,,outside,1,24,22,43,43
+2KmBJrwGQSA,ave,"Baby cry, infant cry",7ca9b2987a743063c1d1171c8a964bacf0f8b229dce99cec0cc1b95ad35d508f,10.01,10.008,3,6,1,4.592,1.592,inside,1,25,23,40,40
+2H7YAgyNp6g,ave,"Baby cry, infant cry",8c71564893cd761e627e907dc0fadba80b61e735e314eb9a71972deb8deb5e75,10.01,10.013,0,10,1,2.371,2.371,inside,1,25,23,43,43
+cdc-babble,commons,babbling,68e38cf021441bd51c5d58d6358e7549fada523b8fed6b63a86030c776ab5740,17.975,18.0,,,1,,,journal-only,1,41,39,74,74
+crib-babble,commons,babbling,b9d8db7b9fb08b1ad104cc8860de5fff65962eb8ee6e559e713090d127eb9d82,15.189,15.197,,,0,,,quiet,1,35,33,65,65
+active-sleep,commons,sleep,1f7b7e2d189b21c78cf8b46ff44c463bcd1aa87c01b3f0d10e5a20568877f147,33.901,33.881,,,1,30.674,,toast,1,73,72,133,133
+newborn,commons,cry,63d8096aeeb74a959b1b9b397173656aca074cb773f90faace6fc29011b2a54b,28.516,28.523,,,1,2.437,,toast,1,63,61,122,122
+plos-smile,plos,smile,66d1798e47148c4d44d8559af1edd53eb1215bfbcc314eed88a97d9d046c5707,8.22,8.172,,,0,,,quiet,1,21,19,35,35
+plos-neutral,plos,neutral,78a782eba2369ee5be3a9f561d56e82e93b0caaaee6efdf6978e74f2539fa97c,7.291,7.24,,,0,,,quiet,1,19,17,31,31
+plos-cry,plos,cry,07082fa6673bd9f91abab113bd7e7e42bae9cb993035f3ae99e9cc847a48693f,7.274,7.275,,,1,3.702,,toast,1,19,17,31,31

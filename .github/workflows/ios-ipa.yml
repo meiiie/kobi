@@ -1,0 +1,25 @@
+name: KoBi · iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Test monitoring logic
+        run: swift test --package-path ios/MonitorCore
+      - name: Build and package the device app
+        run: bash tools/package-ios.sh "${RUNNER_TEMP}/kobi-ios"
+      - name: Keep the unsigned package for Windows signing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: KoBi-iOS-unsigned
+          path: ${{ runner.temp }}/kobi-ios/
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,70 @@
+export const observerLabels = {
+  faceClear: 'Thấy rõ mặt', faceCovered: 'Mặt bị che', faceUnknown: 'Mặt chưa rõ',
+  supine: 'Nằm ngửa', side: 'Nằm nghiêng', prone: 'Nằm sấp', postureUnknown: 'Tư thế chưa rõ',
+  asleep: 'Đang ngủ', awake: 'Đang thức', sleepUnknown: 'Ngủ/thức chưa rõ',
+};
+
+export const eventNames = {
+  lost: 'Mất hình',
+  restored: 'Hình đã trở lại',
+  motion: 'Phát hiện chuyển động',
+  dim: 'Hình không đủ rõ',
+  cry: 'Có thể có tiếng khóc',
+  crySustained: 'Tín hiệu khóc lặp lại',
+  faceLost: 'Mất dấu mũi và mắt',
+  faceRecovered: 'Đã thấy lại mũi và mắt',
+  clip: 'Đoạn xem lại',
+  ...observerLabels,
+};
+
+export const feedbackNames = { correct: 'Đúng', incorrect: 'Báo nhầm', unknown: 'Không rõ' };
+export const crySourceNames = {
+  inFrame: 'Tín hiệu từ bé trong hình',
+  multiFace: 'Nhiều khuôn mặt · chưa rõ nguồn',
+  unknown: 'Chưa rõ nguồn phát',
+};
+const storageKey = 'canh-noi-events-v1';
+const maximumRetained = 100;
+const lifetime = 7 * 24 * 60 * 60 * 1_000;
+
+export class EventJournal {
+  constructor(storage, now = Date.now) {
+    this.storage = storage;
+    this.now = now;
+    this.rows = [];
+    try {
+      const saved = JSON.parse(storage.getItem(storageKey) ?? '[]');
+      if (Array.isArray(saved)) {
+        this.rows = saved.filter(row => row && typeof row.id === 'string' && Object.hasOwn(eventNames, row.kind)
+          && Number.isFinite(row.at) && !row.fixture);
+      }
+    } catch { /* An unavailable store still permits a temporary journal. */ }
+    this.persist();
+  }
+
+  add(kind, { position = null, score = null, source = null } = {}) {
+    const validSource = source && Object.hasOwn(crySourceNames, source) ? source : null;
+    const row = { id: crypto.randomUUID(), at: this.now(), kind, position, score, feedback: null,
+      ...(validSource ? { source: validSource } : {}) };
+    this.rows.unshift(row);
+    this.persist();
+    return row;
+  }
+
+  mark(id, feedback) {
+    const row = this.rows.find(entry => entry.id === id);
+    if (row && (feedback === null || Object.hasOwn(feedbackNames, feedback))) row.feedback = feedback;
+    this.persist();
+  }
+
+  clear() {
+    this.rows = [];
+    this.persist();
+  }
+
+  persist() {
+    const now = this.now();
+    this.rows = this.rows.filter(row => now - row.at < lifetime).slice(0, maximumRetained);
+    try { this.storage.setItem(storageKey, JSON.stringify(this.rows)); } catch { /* Memory remains usable. */ }
+  }
+}

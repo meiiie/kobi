@@ -1,0 +1,168 @@
+{
+  "latency_ms": [
+    108.20240000612102,
+    112.80519998399541,
+    114.43929999950342,
+    118.14570002024993,
+    119.43339998833835,
+    129.07619998441078,
+    134.92759998189285,
+    155.4349999933038,
+    160.58799999882467,
+    169.31019999901764
+  ],
+  "room_max_3": {
+    "DKITCHEN": 0.013502887450158596,
+    "DLIVING": 0.008053770288825035
+  },
+  "room_max_baby": {
+    "DKITCHEN": 0.006666420493274927,
+    "DLIVING": 0.004280260764062405
+  },
+  "thresholds": [
+    {
+      "mode": "3-class (cry/sob/whimper)",
+      "thr": 0.1,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 48,
+        "10": 42,
+        "0": 35,
+        "-5": 30
+      }
+    },
+    {
+      "mode": "3-class (cry/sob/whimper)",
+      "thr": 0.15,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 47,
+        "10": 40,
+        "0": 31,
+        "-5": 22
+      }
+    },
+    {
+      "mode": "3-class (cry/sob/whimper)",
+      "thr": 0.2,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 43,
+        "10": 36,
+        "0": 25,
+        "-5": 17
+      }
+    },
+    {
+      "mode": "3-class (cry/sob/whimper)",
+      "thr": 0.24,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 43,
+        "10": 34,
+        "0": 21,
+        "-5": 15
+      }
+    },
+    {
+      "mode": "3-class (cry/sob/whimper)",
+      "thr": 0.3,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 41,
+        "10": 30,
+        "0": 16,
+        "-5": 14
+      }
+    },
+    {
+      "mode": "3-class (cry/sob/whimper)",
+      "thr": 0.4,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 34,
+        "10": 23,
+        "0": 15,
+        "-5": 11
+      }
+    },
+    {
+      "mode": "baby_cry_only (idx 23)",
+      "thr": 0.1,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 48,
+        "10": 42,
+        "0": 35,
+        "-5": 30
+      }
+    },
+    {
+      "mode": "baby_cry_only (idx 23)",
+      "thr": 0.15,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 46,
+        "10": 40,
+        "0": 31,
+        "-5": 21
+      }
+    },
+    {
+      "mode": "baby_cry_only (idx 23)",
+      "thr": 0.2,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 43,
+        "10": 36,
+        "0": 24,
+        "-5": 17
+      }
+    },
+    {
+      "mode": "baby_cry_only (idx 23)",
+      "thr": 0.24,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 43,
+        "10": 34,
+        "0": 20,
+        "-5": 15
+      }
+    },
+    {
+      "mode": "baby_cry_only (idx 23)",
+      "thr": 0.3,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 41,
+        "10": 30,
+        "0": 16,
+        "-5": 14
+      }
+    },
+    {
+      "mode": "baby_cry_only (idx 23)",
+      "thr": 0.4,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "hits": {
+        "clean": 34,
+        "10": 23,
+        "0": 14,
+        "-5": 10
+      }
+    }
+  ]
+}
