@@ -109,10 +109,14 @@ export class CryEpisodes {
 }
 
 export class SustainedCry {
-  constructor() { this.reset(); }
+  constructor({ enter = 0.24, exit = 0.12 } = {}) {
+    this.enter = enter;
+    this.exit = exit;
+    this.reset();
+  }
   reset() { this.recent = []; this.active = false; this.quiet = 0; this.lastScoreAt = null; }
   sample(score, now = performance.now()) {
-    // Eight BEATs hops span the same observation period as the quiet release below.
+    // Eight hops span the same observation period as the quiet release below.
     if (this.lastScoreAt !== null && now - this.lastScoreAt >= 8 * 480) this.reset();
     if (!Number.isFinite(score) || score < 0 || score > 1) {
       this.recent.length = 0;
@@ -120,9 +124,9 @@ export class SustainedCry {
       return false;
     }
     this.lastScoreAt = now;
-    this.recent.push(score >= .24);
+    this.recent.push(score >= this.enter);
     if (this.recent.length > 3) this.recent.shift();
-    this.quiet = score < .12 ? this.quiet + 1 : 0;
+    this.quiet = score < this.exit ? this.quiet + 1 : 0;
     if (this.quiet >= 8) this.active = false;
     if (this.active || this.recent.filter(Boolean).length < 2) return false;
     this.active = true;

@@ -11,10 +11,11 @@ struct MonitorView: View {
     @State private var microphone = false
     @State private var showFull = false
     @State private var showErase = false
+    @State private var showGuide = false
     @State private var kind: EventKind?
     @State private var dateOnly = false
     @State private var day = Date()
-    private let accent = Color(red: 0.16, green: 0.35, blue: 0.27)
+    private let accent = Color(red: 0.06, green: 0.38, blue: 0.84)
 
     var body: some View {
         NavigationStack {
@@ -41,7 +42,35 @@ struct MonitorView: View {
             }
             .navigationTitle("KoBi")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Hướng dẫn", systemImage: "questionmark.circle") { showGuide = true }
+                }
+            }
             .background(Color(uiColor: .systemGroupedBackground))
+            .sheet(isPresented: $showGuide) {
+                NavigationStack {
+                    List {
+                        Section("1. Kết nối trong mạng nhà") {
+                            Text("Nhập địa chỉ HTTPS hiện trên cửa sổ KoBi của máy tính và khóa truy cập tương ứng với vai trò phát hoặc xem.")
+                        }
+                        Section("2. Khi dùng làm nguồn camera") {
+                            Text("Giữ màn hình KoBi mở trong lúc phát. Ứng dụng sẽ dừng phiên an toàn khi chuyển xuống nền.")
+                        }
+                        Section("3. Quyền riêng tư & phạm vi") {
+                            Text("Hình ảnh và âm thanh chỉ truyền trực tiếp trong mạng nội bộ. KoBi chỉ hỗ trợ quan sát, luôn cần người chăm sóc.")
+                        }
+                    }
+                    .navigationTitle("Hướng dẫn nhanh")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Đóng") { showGuide = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium])
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let text = model.notice {
                     Text(text).font(.callout.weight(.semibold))
@@ -84,10 +113,10 @@ struct MonitorView: View {
     private var title: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(role == .watch ? "Xem camera" : "Nguồn camera")
-                .font(.system(.largeTitle, design: .serif).weight(.medium))
+                .font(.title.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
-            Text(role == .watch ? "Theo dõi hình ảnh và trạng thái kết nối."
-                                : "Giữ ứng dụng mở trong khi phát camera.")
+            Text(role == .watch ? "Theo dõi hình ảnh và trạng thái ngay trong mạng nhà."
+                                : "Giữ màn hình mở trong lúc phát camera.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -141,7 +170,7 @@ struct MonitorView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "video.slash").font(.title2)
                     Text(model.active ? model.state.title : "Chưa có hình ảnh")
-                        .font(.system(.title3, design: .serif))
+                        .font(.title3.weight(.semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,7 +201,7 @@ struct MonitorView: View {
                     ForEach(DeviceRole.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                TextField("Địa chỉ HTTPS trong LAN", text: $address)
+                TextField("Địa chỉ máy tính (vd: https://192.168.1.20:8787)", text: $address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)

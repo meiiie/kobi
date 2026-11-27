@@ -1,0 +1,82 @@
+{
+  "xml_sha256": "bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766",
+  "bin_sha256": "ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b",
+  "bin_mb": 86.11,
+  "max_abs_diff_vs_fp32": 0.00010908162221312523,
+  "idle_latency_p50_p95_ms": {
+    "fp16": [
+      74.1,
+      74.5
+    ],
+    "int8": [
+      34.4,
+      35.4
+    ]
+  },
+  "demand_max": {
+    "DKITCHEN": 0.0065,
+    "DLIVING": 0.0041
+  },
+  "sweep": [
+    {
+      "thr": 0.08,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "donate": {
+        "clean": 48,
+        "10": 43,
+        "0": 38,
+        "-5": 33
+      },
+      "ave_cry": 16,
+      "ave_neg_fp": 0,
+      "com_cry": 1,
+      "plos_cry": 1
+    },
+    {
+      "thr": 0.1,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "donate": {
+        "clean": 48,
+        "10": 42,
+        "0": 35,
+        "-5": 30
+      },
+      "ave_cry": 15,
+      "ave_neg_fp": 0,
+      "com_cry": 1,
+      "plos_cry": 1
+    },
+    {
+      "thr": 0.12,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "donate": {
+        "clean": 46,
+        "10": 40,
+        "0": 34,
+        "-5": 27
+      },
+      "ave_cry": 15,
+      "ave_neg_fp": 0,
+      "com_cry": 1,
+      "plos_cry": 1
+    },
+    {
+      "thr": 0.15,
+      "demand_fp": 0,
+      "esc_fp": 0,
+      "donate": {
+        "clean": 46,
+        "10": 39,
+        "0": 29,
+        "-5": 20
+      },
+      "ave_cry": 14,
+      "ave_neg_fp": 0,
+      "com_cry": 1,
+      "plos_cry": 1
+    }
+  ]
+}

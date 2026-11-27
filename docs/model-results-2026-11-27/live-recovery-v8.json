@@ -1,0 +1,15 @@
+{
+  "no_microphone_visual_only": true,
+  "reconnects_with_all_models": 10,
+  "request_checks": {
+    "wrong_key": 401,
+    "source_role": 403,
+    "old_call": 409,
+    "short_input": 400,
+    "over_limit": 413
+  },
+  "restarted_native_worker": true,
+  "manual_pause_survives_reconnect": true,
+  "server_restart_without_user_action": true,
+  "ended_camera_reacquired_once": true
+}

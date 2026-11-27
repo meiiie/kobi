@@ -59,7 +59,7 @@ OBSERVE = """() => {
 def run(folder, base, packaged):
     with urlopen(base+'/api/config') as response:
         config = json.load(response)
-    assert config['videoVersion'] in (4, 5, 6, 7) and all(config[k] for k in ('localFiles','cry','beats','pose','face'))
+    assert config['videoVersion'] in (4, 5, 6, 7, 8) and all(config[k] for k in ('localFiles','cry','beats','pose','face'))
     for module in ('app.mjs','cry-audio.mjs','pose.mjs','pcm-worklet.mjs'):
         with urlopen(base+'/'+module) as r:
             assert r.read() == (packaged/'web'/module).read_bytes(), module

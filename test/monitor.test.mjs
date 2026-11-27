@@ -155,6 +155,17 @@ test('one busy inference window does not alert twice on the same continuous cry'
   assert.equal(gate.sample(.8, 7480), true);
 });
 
+test('sustained cries support calibrated SSLAM INT8 thresholds (0.10 enter / 0.05 exit)', () => {
+  const sslam = new SustainedCry({ enter: 0.10, exit: 0.05 });
+  assert.equal(sslam.sample(0.09, 0), false);
+  assert.equal(sslam.sample(0.11, 480), false);
+  assert.equal(sslam.sample(0.12, 960), true);
+  assert.equal(sslam.sample(0.20, 1440), false);
+  for (let i = 0; i < 8; i++) assert.equal(sslam.sample(0.02, 1920 + i * 480), false);
+  assert.equal(sslam.sample(0.11, 6000), false);
+  assert.equal(sslam.sample(0.15, 6480), true);
+});
+
 test('cry source attribution separates in-frame subject, multiple faces and unknown source without bridging gaps', () => {
   const attr = new CrySourceAttribution();
   assert.equal(attr.attribute(1000), 'unknown');

@@ -97,6 +97,12 @@ function configuredClassifier(env, kind = 'cry') {
   const model = local('./runtime/analysis/' + name);
   const nativeBeats = local('./runtime/analysis/_internal/openvino/libs/kobi-beats.exe');
   if (kind === 'beats' && existsSync(nativeBeats)) {
+    const sslamModel = local('./runtime/analysis/sslam-babycry-2s-int8.xml');
+    if (existsSync(sslamModel)) {
+      verifyWeight(sslamModel, 'bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766');
+      verifyWeight(sslamModel.replace(/\.xml$/, '.bin'), 'ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b');
+      return new ModelWorker(nativeBeats, sslamModel, { standalone: true, sslam: true });
+    }
     verifyWeight(model, '9a43a295f524d25b80b3671bbf343466e0385b090004f1df3df182fa58858408');
     verifyWeight(model.replace(/\.xml$/, '.bin'), '1b5903e3ce6157ea66ebe70769e3c08f453dce3a549ba05c153e7efec11cfc7e');
     return new ModelWorker(nativeBeats, model, { standalone: true, beats: true });
@@ -162,7 +168,15 @@ export function makeServer({
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
-        reply(response, 200, { localFiles, localViewer, cry: Boolean(classifier), pose: Boolean(pose), beats: Boolean(beats), face: Boolean(face), videoVersion: 7 });
+        const isSslam = Boolean(beats?.sslam);
+        reply(response, 200, {
+          localFiles, localViewer,
+          cry: Boolean(classifier), pose: Boolean(pose), beats: Boolean(beats), face: Boolean(face),
+          beatsModel: isSslam ? 'sslam-int8' : beats ? 'beats' : null,
+          cryConfirmThreshold: isSslam ? 0.10 : 0.24,
+          cryConfirmExit: isSslam ? 0.05 : 0.12,
+          videoVersion: 8,
+        });
         return;
       }
       if (fileWorkers.has(url.pathname)) {
@@ -271,7 +285,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         try {
           const response = await fetch(localURL() + 'api/config', { redirect: 'error', signal: AbortSignal.timeout(1500) });
           const config = await response.json();
-          if (config.localFiles && config.cry && config.pose && config.beats && config.face && config.videoVersion === 7) { openBrowser(); return; }
+          if (config.localFiles && config.cry && config.pose && config.beats && config.face && config.videoVersion === 8) { openBrowser(); return; }
         } catch { /* Another service may occupy this port. */ }
         if (port < options.port + 5) {
           server.listen(++port, options.host);

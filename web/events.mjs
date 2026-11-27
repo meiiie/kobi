@@ -19,8 +19,8 @@ export const eventNames = {
 
 export const feedbackNames = { correct: 'Đúng', incorrect: 'Báo nhầm', unknown: 'Không rõ' };
 export const crySourceNames = {
-  inFrame: 'Tín hiệu từ bé trong hình',
-  multiFace: 'Nhiều khuôn mặt · chưa rõ nguồn',
+  inFrame: 'Bé trong khung hình',
+  multiFace: 'Nhiều khuôn mặt',
   unknown: 'Chưa rõ nguồn phát',
 };
 const storageKey = 'canh-noi-events-v1';

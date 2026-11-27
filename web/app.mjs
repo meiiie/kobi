@@ -5,9 +5,21 @@ import { CryEpisodes, CrySourceAttribution, LiveMonitor, MotionDetector, Sustain
 import { LocalPeer } from './peer.mjs';
 
 const $ = id => document.getElementById(id);
+const setBtnText = (el, text) => {
+  const span = el?.querySelector?.('.tlabel, .btn-label');
+  if (span) span.textContent = text;
+  else if (el) el.textContent = text;
+};
+const eventTones = {
+  lost: 'alert', crySustained: 'alert',
+  cry: 'warn', dim: 'warn', faceLost: 'warn',
+  restored: 'ok', faceRecovered: 'ok',
+  motion: 'info', clip: 'info',
+};
 const role = location.pathname === '/capture' ? 'source' : 'watch';
 const video = $('video');
 const viewport = $('viewport');
+const workspace = document.querySelector('.workspace');
 const monitor = new LiveMonitor({ staleMs: 2_750 });
 const motion = new MotionDetector();
 const crying = new CryEpisodes();
@@ -16,6 +28,9 @@ const crySource = new CrySourceAttribution();
 let earlyCry;
 let earlyCryAt;
 let liveAudioWanted = true;
+let clearArmedUntil = 0;
+let clearTimer;
+let chimeCtx;
 const journal = new EventJournal(localStorage);
 const sampling = document.createElement('canvas');
 sampling.width = 48;
@@ -69,9 +84,10 @@ function status(state) {
     $('cover-text').textContent = states[state][2];
   }
   $('cover').hidden = state === 'live' || state === 'paused';
+  workspace?.classList.toggle('is-idle', state === 'idle');
   if (fileURL) $('analyze-audio').disabled = state !== 'live' || !remote?.getAudioTracks().length;
   $('file-pause').hidden = !fileURL;
-  $('file-pause').textContent = state === 'paused' ? 'Phát tiếp' : 'Tạm dừng';
+  setBtnText($('file-pause'), state === 'paused' ? 'Phát tiếp' : 'Tạm dừng');
   if (state !== 'live') $('pose-overlay').hidden = true;
   $('pose').disabled = role !== 'watch' || state !== 'live';
   $('mark-observation').disabled = !fileURL || !['live', 'paused'].includes(state);
@@ -79,8 +95,15 @@ function status(state) {
     if (state === 'live') $('state').querySelector('b').textContent = 'Đang phát';
     if (state === 'idle') {
       $('state').querySelector('b').textContent = fileResult || 'Chờ video';
-      $('cover-title').textContent = fileResult || 'Chọn video để bắt đầu';
-      $('cover-text').textContent = '';
+      $('cover-title').textContent = fileResult || 'Chọn hoặc kéo thả video vào đây';
+      $('cover-text').textContent = fileResult ? 'Bấm để chọn video khác.' : 'MP4, WebM, MOV · Phát ở tốc độ 1×.';
+    }
+    $('cover').classList.toggle('clickable', state === 'idle');
+  } else {
+    $('cover').classList.remove('clickable');
+    if (role === 'source' && state === 'idle') {
+      $('cover-title').textContent = 'Sẵn sàng phát camera';
+      $('cover-text').textContent = 'Nhập khóa phát rồi bấm Bắt đầu phát.';
     }
   }
   $('quality').hidden = state !== 'live' || quality !== false;
@@ -89,6 +112,7 @@ function status(state) {
   $('frame-time').textContent = fileURL && Number.isFinite(video.duration)
     ? formatPosition(video.currentTime) + ' / ' + formatPosition(video.duration) : frameTime ? 'Khung cuối · ' + time.format(frameTime) : 'Chưa có khung hình';
   $('roi').disabled = role === 'source' || state !== 'live';
+  $('clear-roi').hidden = !region || role === 'source' || state !== 'live';
   $('record').disabled = role === 'source' || state !== 'live' || !remote || typeof MediaRecorder === 'undefined' || Boolean(capturing);
   placeRegion();
 }
@@ -99,11 +123,40 @@ function message(text = '', owner = 'ui') {
   $('problem').hidden = !text;
 }
 
-function announce(text) {
+function formatEventTime(at) {
+  const date = new Date(at);
+  return date.toDateString() === new Date().toDateString() ? time.format(date) : timeAndDate.format(date);
+}
+
+function playChime() {
+  if (!$('chime-alert')?.checked) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    chimeCtx ??= new AudioCtx();
+    if (chimeCtx.state === 'suspended') void chimeCtx.resume();
+    const now = chimeCtx.currentTime;
+    for (const [offset, freq] of [[0, 587.33], [0.16, 783.99]]) {
+      const osc = chimeCtx.createOscillator();
+      const gain = chimeCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.28);
+      osc.connect(gain).connect(chimeCtx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.3);
+    }
+  } catch { /* Optional sound cue must never break monitoring. */ }
+}
+
+function announce(text, { chime = false } = {}) {
   clearTimeout(toastTimer);
   $('toast').textContent = text;
   $('toast').hidden = false;
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4_000);
+  if (chime) playChime();
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4_500);
 }
 
 function addEvent(kind, score = null, position = fileURL ? video.currentTime : null, source = null) {
@@ -116,47 +169,48 @@ function addEvent(kind, score = null, position = fileURL ? video.currentTime : n
     $('export-marks').hidden = false;
   }
   renderEvents();
-  if ((kind === 'lost' && $('alerts').checked)) announce(eventNames[kind]);
+  if ((kind === 'lost' && $('alerts').checked)) announce(eventNames[kind], { chime: true });
   return row;
 }
 
 function renderEvents() {
   const type = $('filter').value;
   const date = $('day').value;
+  const hasFilter = Boolean(type || date);
+  $('filter-toggle')?.classList.toggle('has-filter', hasFilter);
   const rows = journal.rows.filter(row => {
     if (type && type !== row.kind) return false;
     if (!date) return true;
     const selected = new Date(date + 'T00:00:00');
     return new Date(row.at).toDateString() === selected.toDateString();
   });
+  const countEl = $('event-count');
+  if (countEl) {
+    countEl.textContent = String(rows.length);
+    countEl.hidden = journal.rows.length === 0;
+  }
   $('empty').hidden = Boolean(rows.length);
   $('empty').textContent = journal.rows.length ? 'Không có sự kiện theo bộ lọc.' : 'Chưa có sự kiện.';
   $('clear').hidden = !journal.rows.length;
+  const showScores = Boolean($('show-scores')?.checked);
   const items = rows.map(row => {
     const item = document.createElement('li');
     item.className = 'event';
+    if (eventTones[row.kind]) item.dataset.tone = eventTones[row.kind];
     const heading = document.createElement('b');
     heading.textContent = eventNames[row.kind];
     const detail = document.createElement('small');
-    detail.textContent = (Object.hasOwn(observerLabels, row.kind) ? 'Người xem · ' : '') + timeAndDate.format(row.at)
+    detail.textContent = (Object.hasOwn(observerLabels, row.kind) ? 'Bạn đánh dấu · ' : '') + formatEventTime(row.at)
       + (Number.isFinite(row.position) ? ' · Video ' + formatPosition(row.position) : '')
-      + (Number.isFinite(row.score) ? ' · Điểm mô hình ' + row.score.toFixed(2) : '')
-      + (row.source && Object.hasOwn(crySourceNames, row.source) ? ' · ' + crySourceNames[row.source] : '');
-    const label = document.createElement('label');
-    label.textContent = 'Đánh dấu';
-    const select = document.createElement('select');
-    select.append(new Option('Chưa đánh dấu', ''));
-    for (const [key, name] of Object.entries(feedbackNames)) select.append(new Option(name, key));
-    select.value = row.feedback ?? '';
-    select.addEventListener('change', () => {
-      journal.mark(row.id, select.value || null);
-    });
-    label.append(select);
+      + (row.source && Object.hasOwn(crySourceNames, row.source) ? ' · ' + crySourceNames[row.source] : '')
+      + (showScores && Number.isFinite(row.score) ? ' · Điểm ' + row.score.toFixed(2) : '');
+    if (Number.isFinite(row.score)) detail.title = 'Điểm mô hình: ' + row.score.toFixed(2);
     item.append(heading, detail);
     if (row.kind === 'clip') {
       const href = clips.get(row.id);
       if (href) {
         const button = document.createElement('button');
+        button.className = 'clip-btn';
         button.textContent = 'Xem lại';
         button.type = 'button';
         button.addEventListener('click', () => {
@@ -166,11 +220,29 @@ function renderEvents() {
         item.append(button);
       } else {
         const note = document.createElement('small');
-        note.textContent = 'Đoạn hình lưu trong bộ nhớ của phiên xem.';
+        note.textContent = 'Đoạn hình chỉ lưu trong bộ nhớ của phiên xem.';
         item.append(note);
       }
     }
-    if (!Object.hasOwn(observerLabels, row.kind)) item.append(label);
+    if (!Object.hasOwn(observerLabels, row.kind)) {
+      const bar = document.createElement('div');
+      bar.className = 'feedback-row';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Đánh dấu sự kiện');
+      for (const [key, name] of Object.entries(feedbackNames)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'fb-chip';
+        chip.textContent = name;
+        chip.setAttribute('aria-pressed', String(row.feedback === key));
+        chip.addEventListener('click', () => {
+          journal.mark(row.id, row.feedback === key ? null : key);
+          renderEvents();
+        });
+        bar.append(chip);
+      }
+      item.append(bar);
+    }
     return item;
   });
   $('events').replaceChildren(...items);
@@ -238,7 +310,9 @@ function showStream(stream, epoch) {
     renderStatus();
   };
   frameTask = video.requestVideoFrameCallback(tick);
-  void video.play().catch(() => message('Trình duyệt đang chặn phát video. Bấm vào màn hình để tiếp tục.'));
+  void video.play().catch(err => {
+    if (err?.name !== 'AbortError') message('Trình duyệt đang chặn phát video. Bấm vào màn hình để tiếp tục.');
+  });
 }
 
 function renderStatus() {
@@ -270,7 +344,7 @@ function createPeer(key) {
     },
     onCall(call) {
       connection = call;
-      $('transport').textContent = call ? 'Đang trao đổi WebRTC' : 'Đang chờ thiết bị';
+      $('transport').textContent = call ? 'Đang nối hình (WebRTC)' : 'Đang chờ thiết bị';
       if (role === 'source') return;
       clearVideo();
       monitor.replace(call);
@@ -309,8 +383,8 @@ function createPeer(key) {
       });
     },
     onConnection(value) {
-      const labels = { connected: 'Đã kết nối WebRTC', failed: 'WebRTC gặp lỗi', disconnected: 'WebRTC gián đoạn' };
-      $('transport').textContent = labels[value] ?? 'Đang trao đổi WebRTC';
+      const labels = { connected: 'Đã nối hình (WebRTC)', failed: 'Kết nối hình gặp lỗi', disconnected: 'Kết nối hình gián đoạn' };
+      $('transport').textContent = labels[value] ?? 'Đang nối hình';
     },
     onError: text => message(text, 'signal'),
   });
@@ -327,7 +401,17 @@ function watchSourceCamera(stream, token, canRecover = true) {
     try {
       if (canRecover && !document.hidden &&
           (await navigator.permissions?.query({ name: 'camera' }))?.state === 'granted' && current()) {
-        const fresh = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints, audio: false });
+        let fresh;
+        for (const delay of [0, 350, 700]) {
+          if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+          if (!current()) return;
+          try {
+            fresh = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints, audio: false });
+            break;
+          } catch (err) {
+            if (!['NotFoundError', 'NotReadableError', 'AbortError'].includes(err?.name) || delay === 700) throw err;
+          }
+        }
         const next = fresh.getVideoTracks()[0];
         if (!current()) { next.stop(); return; }
         const sender = peer?.pc?.getSenders().find(item => item.track === camera);
@@ -419,9 +503,11 @@ async function closeSession(keepStats = false) {
     $('frames').textContent = '0';
   }
   video.muted = true;
-  $('mute').textContent = 'Bật tiếng';
+  setBtnText($('mute'), 'Bật tiếng');
+  $('mute').setAttribute('aria-pressed', 'false');
   $('roi').setAttribute('aria-pressed', 'false');
-  $('roi').textContent = 'Chọn vùng';
+  setBtnText($('roi'), 'Chọn vùng');
+  $('clear-roi').hidden = true;
   viewport.classList.remove('selecting');
   renderStatus();
   await previousPeer?.stop();
@@ -475,7 +561,7 @@ function beginRecord() {
     recorder.onstop = () => {
       clearTimeout(timer);
       capturing = null;
-      $('record').textContent = 'Ghi đoạn 8 giây';
+      setBtnText($('record'), 'Ghi 8 giây');
       if (total > 2_500_000 || !chunks.length || generation !== recordingGeneration) return renderStatus();
       while (clips.size >= 5) {
         const id = clips.keys().next().value;
@@ -488,12 +574,17 @@ function beginRecord() {
       renderStatus();
     };
     recorder.start(500);
-    $('record').textContent = 'Đang ghi đoạn…';
+    setBtnText($('record'), 'Đang ghi…');
     renderStatus();
   } catch {
     capturing = null;
     message('Trình duyệt không thể tạo đoạn xem lại.');
   }
+}
+
+function audioEngineLabel() {
+  if (config?.beats) return config.beatsModel === 'sslam-int8' ? 'SSLAM INT8 + YAMNet' : 'BEATs + YAMNet';
+  return config?.cry ? 'YAMNet' : 'Chưa cài mô hình';
 }
 
 function stopAnalysis() {
@@ -502,9 +593,9 @@ function stopAnalysis() {
   analysis?.close();
   analysis = null;
   crying.reset();
-  $('analyze-audio').textContent = 'Phân tích tiếng khóc';
+  setBtnText($('analyze-audio'), 'Nghe khóc');
   $('analyze-audio').setAttribute('aria-pressed', 'false');
-  if (remote?.getAudioTracks().length) $('audio-state').textContent = 'Đã dừng phân tích';
+  if (remote?.getAudioTracks().length) $('audio-state').textContent = 'Đã tạm dừng';
 }
 
 async function toggleAnalysis() {
@@ -537,12 +628,12 @@ async function toggleAnalysis() {
           renderEvents();
         } else addEvent('crySustained', score, fileURL ? video.currentTime : null, crySrc);
         earlyCry = null;
-        if ($('cry-alert').checked) announce(eventNames.crySustained + ' · ' + crySourceNames[crySrc]);
+        if ($('cry-alert').checked) announce(eventNames.crySustained + ' · ' + crySourceNames[crySrc], { chime: true });
       } : null,
       confirmError() {
         sustainedCry.reset();
-        $('audio-state').textContent = 'YAMNet';
-        message('BEATs tạm dừng. KoBi vẫn ghi mốc bằng YAMNet.');
+        $('audio-state').textContent = 'YAMNet (dự phòng)';
+        message('Bộ lọc phòng ồn tạm nghỉ. KoBi vẫn đang nghe tiếng khóc.');
       },
       error(error) {
         if (analysis === next) {
@@ -554,8 +645,8 @@ async function toggleAnalysis() {
     analysis = next;
     await next.start();
     if (analysis !== next) return;
-    $('audio-state').textContent = config.beats ? 'YAMNet + BEATs' : 'YAMNet';
-    $('analyze-audio').textContent = 'Dừng phân tích âm thanh';
+    $('audio-state').textContent = audioEngineLabel();
+    setBtnText($('analyze-audio'), 'Đang nghe khóc');
     $('analyze-audio').setAttribute('aria-pressed', 'true');
   } catch (error) {
     if (analysis === next || !next) {
@@ -643,7 +734,7 @@ async function openFile(file) {
     const audio = Boolean(remote?.getAudioTracks().length);
     $('mute').disabled = !audio;
     $('analyze-audio').disabled = !audio;
-    $('audio-state').textContent = audio ? (config.beats ? 'YAMNet + BEATs' : config.cry ? 'YAMNet' : 'Chưa cài mô hình') : 'Không có luồng âm thanh';
+    $('audio-state').textContent = audio ? audioEngineLabel() : 'Không có luồng âm thanh';
     if (audio && config.cry) await toggleAnalysis();
     else if (audio) message('Mô hình tiếng khóc chưa được cài trên máy.');
   } catch (error) {
@@ -696,7 +787,27 @@ $('connect-form').addEventListener('submit', openSession);
 $('disconnect').addEventListener('click', () => { void closeSession(); });
 $('filter').addEventListener('change', renderEvents);
 $('day').addEventListener('change', renderEvents);
+$('filter-toggle').addEventListener('click', () => {
+  const open = $('filter-bar').hidden;
+  $('filter-bar').hidden = !open;
+  $('filter-toggle').setAttribute('aria-expanded', String(open));
+});
+function resetClearConfirm() {
+  clearArmedUntil = 0;
+  clearTimeout(clearTimer);
+  $('clear').textContent = 'Xóa nhật ký';
+  $('clear').classList.remove('confirming');
+}
 $('clear').addEventListener('click', () => {
+  if (Date.now() > clearArmedUntil) {
+    clearArmedUntil = Date.now() + 4_000;
+    $('clear').textContent = 'Bấm lần nữa để xóa?';
+    $('clear').classList.add('confirming');
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(resetClearConfirm, 4_000);
+    return;
+  }
+  resetClearConfirm();
   journal.clear();
   if (review) review.events.length = 0;
   $('export-marks').hidden = true;
@@ -706,7 +817,8 @@ $('clear').addEventListener('click', () => {
 });
 $('mute').addEventListener('click', () => {
   video.muted = !video.muted;
-  $('mute').textContent = video.muted ? 'Bật tiếng' : 'Tắt tiếng';
+  setBtnText($('mute'), video.muted ? 'Bật tiếng' : 'Tắt tiếng');
+  $('mute').setAttribute('aria-pressed', String(!video.muted));
   void video.play().catch(() => {});
 });
 $('record').addEventListener('click', beginRecord);
@@ -728,16 +840,45 @@ $('replay').addEventListener('close', () => {
   player.removeAttribute('src');
   player.load();
 });
-viewport.addEventListener('click', () => { if (video.srcObject) void video.play().catch(() => {}); });
+viewport.addEventListener('click', () => {
+  if (video.srcObject) void video.play().catch(() => {});
+  else if (config?.localFiles && lastState === 'idle') $('file').click();
+});
+viewport.addEventListener('dragover', event => {
+  if (!config?.localFiles) return;
+  event.preventDefault();
+  viewport.classList.add('dragover');
+});
+viewport.addEventListener('dragleave', () => viewport.classList.remove('dragover'));
+viewport.addEventListener('drop', event => {
+  if (!config?.localFiles) return;
+  event.preventDefault();
+  viewport.classList.remove('dragover');
+  const dropped = event.dataTransfer?.files?.[0];
+  if (dropped) void openFile(dropped);
+});
 $('roi').addEventListener('click', () => {
   selecting = !selecting;
   pose?.reset();
   crySource.reset();
   if (region) region = null;
-  $('roi').textContent = selecting ? 'Hủy chọn' : 'Chọn vùng';
+  setBtnText($('roi'), selecting ? 'Hủy chọn' : 'Chọn vùng');
   $('roi').setAttribute('aria-pressed', String(selecting));
+  $('clear-roi').hidden = true;
   viewport.classList.toggle('selecting', selecting);
   if (selecting) announce('Kéo trên hình để chọn vùng theo dõi.');
+  placeRegion();
+});
+$('clear-roi').addEventListener('click', () => {
+  region = null;
+  selecting = false;
+  pose?.reset();
+  crySource.reset();
+  motion.reset();
+  viewport.classList.remove('selecting');
+  setBtnText($('roi'), 'Chọn vùng');
+  $('roi').setAttribute('aria-pressed', 'false');
+  $('clear-roi').hidden = true;
   placeRegion();
 });
 viewport.addEventListener('pointerdown', event => {
@@ -758,10 +899,53 @@ function endSelection() {
   selecting = false;
   motion.reset();
   viewport.classList.remove('selecting');
-  $('roi').textContent = region ? 'Đổi vùng' : 'Chọn vùng';
+  setBtnText($('roi'), region ? 'Đổi vùng' : 'Chọn vùng');
   $('roi').setAttribute('aria-pressed', 'false');
+  $('clear-roi').hidden = !region;
   placeRegion();
 }
+
+// Theme, Settings, Guide, Preferences & Keyboard Shortcuts
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#0d131a' : '#f4f7fb');
+  $('theme-toggle').setAttribute('aria-pressed', String(dark));
+  setBtnText($('theme-toggle'), dark ? 'Sáng' : 'Đêm');
+  if ($('night-check')) $('night-check').checked = dark;
+  try { localStorage.setItem('kobi-theme', dark ? 'dark' : 'light'); } catch {}
+}
+let savedTheme = 'light';
+try {
+  if (localStorage.getItem('kobi-theme') === 'dark') savedTheme = 'dark';
+} catch {}
+applyTheme(savedTheme);
+$('theme-toggle').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+$('night-check').addEventListener('change', () => applyTheme($('night-check').checked ? 'dark' : 'light'));
+try {
+  $('chime-alert').checked = localStorage.getItem('kobi-chime') === '1';
+  $('show-scores').checked = localStorage.getItem('kobi-show-scores') === '1';
+} catch {}
+$('chime-alert').addEventListener('change', () => { try { localStorage.setItem('kobi-chime', $('chime-alert').checked ? '1' : '0'); } catch {} });
+$('show-scores').addEventListener('change', () => {
+  try { localStorage.setItem('kobi-show-scores', $('show-scores').checked ? '1' : '0'); } catch {}
+  renderEvents();
+});
+for (const [btnId, dlgId] of [['settings-btn', 'settings-dialog'], ['guide-btn', 'guide-dialog']]) {
+  $(btnId).addEventListener('click', () => $(dlgId).showModal());
+  $(dlgId).addEventListener('click', event => { if (event.target === $(dlgId)) $(dlgId).close(); });
+}
+document.addEventListener('keydown', event => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
+  const key = event.key.toLowerCase();
+  if (event.code === 'Space' && fileURL && !$('file-pause').hidden) { event.preventDefault(); $('file-pause').click(); }
+  else if (key === 'm' && !$('mute').disabled && !$('mute').hidden) $('mute').click();
+  else if (key === 'f') $('fullscreen').click();
+  else if (key === 'n') $('theme-toggle').click();
+});
 viewport.addEventListener('pointerup', endSelection);
 viewport.addEventListener('pointercancel', endSelection);
 document.addEventListener('visibilitychange', () => {
@@ -792,6 +976,8 @@ if (role === 'source') {
   $('title').textContent = 'Nguồn camera';
   $('subtitle').textContent = 'Chọn thiết bị phát hình và giữ trang này mở.';
   $('journal').hidden = true;
+  $('settings-alerts').hidden = true;
+  $('settings-advanced').hidden = true;
   $('camera-label').textContent = 'Xem trước trên thiết bị';
   $('mute').hidden = $('roi').hidden = $('record').hidden = true;
 }
@@ -801,6 +987,8 @@ try {
   const response = await fetch('/api/config', { cache: 'no-store' });
   if (!response.ok) throw new Error();
   config = await response.json();
+  if (Number.isFinite(config.cryConfirmThreshold)) sustainedCry.enter = config.cryConfirmThreshold;
+  if (Number.isFinite(config.cryConfirmExit)) sustainedCry.exit = config.cryConfirmExit;
   $('connect').disabled = false;
   $('key-label').hidden = config.localFiles || config.localViewer;
   $('microphone-label').hidden = config.localFiles || role === 'watch';
@@ -810,15 +998,16 @@ try {
   if (config.localFiles) {
     if (role === 'source') location.replace('/');
     $('title').textContent = 'Phân tích video';
+    $('subtitle').textContent = 'Xử lý hoàn toàn trong RAM trên máy này, không gửi hình ra ngoài.';
     $('connect-title').textContent = 'Video trên máy';
-    $('subtitle').hidden = $('connect-form').hidden = true;
+    $('connect-form').hidden = true;
     $('file-controls').hidden = false;
     $('review').hidden = false;
     $('cry-alert-label').hidden = !config.beats;
     $('pose').hidden = !config.pose;
     document.querySelector('nav').hidden = true;
-    document.querySelector('.local-note').textContent = 'Trên máy này';
-    $('connect-hint').textContent = 'Phát và phân tích ở tốc độ 1×.';
+    $('local-note-text').textContent = 'Trên máy này';
+    $('connect-hint').textContent = 'Tệp chọn sẽ phát và phân tích ngay trong khung hình.';
     $('disconnect').textContent = 'Dừng';
     $('camera-label').textContent = 'Video';
     status('idle');
@@ -828,7 +1017,7 @@ try {
       document.querySelector('nav').hidden = true;
     }
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
-    $('connect-hint').textContent = config.localViewer ? 'Xem camera trong mạng nhà.' : role === 'source' ? 'Nhập khóa phát.' : 'Nhập khóa xem.';
+    $('connect-hint').textContent = config.localViewer ? 'Bấm Kết nối rồi mở nguồn camera trên điện thoại hoặc iPad.' : role === 'source' ? 'Nhập khóa phát để bắt đầu gửi hình.' : 'Nhập khóa xem để kết nối với nguồn camera.';
   }
 } catch {
   message('Không đọc được cấu hình máy chủ.');

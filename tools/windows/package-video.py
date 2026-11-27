@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ["worker", "native-beats", "node-archive", "yamnet", "movenet", "beats-dir", "face-dir", "out"]:
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--sslam-dir", type=Path, default=None)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.out) as temp:
@@ -50,11 +51,18 @@ def main():
         shutil.copy2(checked(args.movenet, MOVENET_SHA), analysis / "movenet.tflite")
         shutil.copy2(checked(args.face_dir / "yunet.onnx",
             "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"), analysis)
-        for name, digest in [
-            ("beats-crying-2s.xml", "9a43a295f524d25b80b3671bbf343466e0385b090004f1df3df182fa58858408"),
-            ("beats-crying-2s.bin", "1b5903e3ce6157ea66ebe70769e3c08f453dce3a549ba05c153e7efec11cfc7e"),
-        ]:
-            shutil.copy2(checked(args.beats_dir / name, digest), analysis / name)
+        if args.sslam_dir:
+            for name, digest in [
+                ("sslam-babycry-2s-int8.xml", "bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766"),
+                ("sslam-babycry-2s-int8.bin", "ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b"),
+            ]:
+                shutil.copy2(checked(args.sslam_dir / name, digest), analysis / name)
+        else:
+            for name, digest in [
+                ("beats-crying-2s.xml", "9a43a295f524d25b80b3671bbf343466e0385b090004f1df3df182fa58858408"),
+                ("beats-crying-2s.bin", "1b5903e3ce6157ea66ebe70769e3c08f453dce3a549ba05c153e7efec11cfc7e"),
+            ]:
+                shutil.copy2(checked(args.beats_dir / name, digest), analysis / name)
         for directory in ["web", "lib"]:
             shutil.copytree(ROOT / directory, stage / directory)
         shutil.copy2(ROOT / "server.mjs", stage)
@@ -68,8 +76,12 @@ def main():
         shutil.copytree(args.native_beats / "licenses", licenses / "native-beats")
         shutil.copy2(checked(args.face_dir / "YUNET-LICENSE",
             "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958"), licenses)
-        shutil.copy2(checked(args.beats_dir / "BEATS-LICENSE.txt",
-            "904dc4d8749877f1dba1cda48200d2462dccbeb7c134d5e4ef6fa75e0198c8fe"), licenses)
+        if args.sslam_dir:
+            shutil.copy2(checked(args.sslam_dir / "SSLAM-LICENSE.txt",
+                "22a4c551c8476a93b98567030820021e4f076f826661013040e547d7c4979c11"), licenses)
+        else:
+            shutil.copy2(checked(args.beats_dir / "BEATS-LICENSE.txt",
+                "904dc4d8749877f1dba1cda48200d2462dccbeb7c134d5e4ef6fa75e0198c8fe"), licenses)
         shutil.copy2(Path(sys.base_prefix) / "LICENSE.txt", licenses / "Python.txt")
         for package in ["ai-edge-litert", "numpy", "pyinstaller", "openvino", "kaldi-native-fbank", "openvino-telemetry"]:
             dist = metadata.distribution(package)
@@ -83,7 +95,9 @@ def main():
             "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet\n"
             "YAMNet and MoveNet SinglePose Lightning int8, Google, Apache License 2.0.\n"
             "https://github.com/tensorflow/models/tree/master/research/audioset/yamnet\n"
-            "https://www.kaggle.com/models/google/movenet/tfLite/singlepose-lightning-tflite-int8/1\n",
+            "https://www.kaggle.com/models/google/movenet/tfLite/singlepose-lightning-tflite-int8/1\n"
+            + ("SSLAM_AS2M_Finetuned (INT8 weight-compressed), Tony Alex, MIT License (SSLAM-LICENSE.txt).\n"
+               "https://huggingface.co/ta012/SSLAM_AS2M_Finetuned\n" if args.sslam_dir else ""),
             encoding="utf-8")
         archive = base / "KoBi-Video-Windows-x64.zip"
         with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=6) as out:
