@@ -1,5 +1,6 @@
 """Two-second BEATs CPU scorer for PCM16, with the published Kaldi front end."""
 import hashlib
+import json
 from pathlib import Path
 
 import kaldi_native_fbank as knf
@@ -36,15 +37,34 @@ class BeatsCry:
 
 SSLAM_FILES = {'xml': 'bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766',
                'bin': 'ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b'}
+LOCAL_SSLAM_NAME = 'sslam-babycry-2s-local-int8.xml'
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def sslam_hashes(path):
+    return {ext: sha256(path.with_suffix('.' + ext)) for ext in SSLAM_FILES}
+
+
+def verify_sslam(path):
+    if path.name == 'sslam-babycry-2s-int8.xml':
+        if sslam_hashes(path) != SSLAM_FILES:
+            raise ValueError('SSLAM INT8 model checksum does not match')
+    elif path.name == LOCAL_SSLAM_NAME:
+        manifest = json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
+        if sslam_hashes(path) != manifest:
+            raise ValueError('Local SSLAM INT8 model checksum does not match')
 
 
 class SslamCry:
     def __init__(self, path):
-        p = Path(path)
-        if p.name == 'sslam-babycry-2s-int8.xml':
-            for ext, expected in SSLAM_FILES.items():
-                if hashlib.sha256(p.with_suffix('.' + ext).read_bytes()).hexdigest() != expected:
-                    raise ValueError('SSLAM INT8 model checksum does not match')
+        verify_sslam(Path(path))
         self.model = ov.Core().compile_model(str(path), 'CPU', {'INFERENCE_NUM_THREADS': 4})
         self.opts = knf.FbankOptions()
         self.opts.frame_opts.dither = 0.0
