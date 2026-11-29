@@ -89,6 +89,7 @@ function configuredClassifier(env, kind = 'cry') {
   const path = env[{ cry: 'BABY_CRY_MODEL', pose: 'BABY_POSE_MODEL', beats: 'BABY_BEATS_MODEL', face: 'BABY_FACE_MODEL' }[kind]];
   if (path || (kind === 'cry' && env.BABY_CRY_PY)) {
     if (!env.BABY_CRY_PY || !path) throw new Error('Cần cả BABY_CRY_PY và BABY_CRY_MODEL.');
+    if (kind === 'beats' && /sslam/i.test(path)) return new ModelWorker(env.BABY_CRY_PY, path, { sslam: true });
     return new ModelWorker(env.BABY_CRY_PY, path, options);
   }
   const local = path => fileURLToPath(new URL(path, import.meta.url));

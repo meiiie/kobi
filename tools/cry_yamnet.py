@@ -97,10 +97,15 @@ def main():
     mode.add_argument("--pose-worker", action="store_true")
     mode.add_argument("--face-worker", action="store_true")
     mode.add_argument("--beats-worker", action="store_true")
+    mode.add_argument("--sslam-worker", action="store_true")
     mode.add_argument("--wav", type=Path)
     args = parser.parse_args()
     if args.face_worker:
         face_worker(args.model)
+        return
+    if args.sslam_worker:
+        from cry_beats import SslamCry
+        worker(SslamCry(args.model), 64000)
         return
     if args.beats_worker:
         from cry_beats import BeatsCry

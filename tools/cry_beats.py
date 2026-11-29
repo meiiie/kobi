@@ -32,3 +32,45 @@ class BeatsCry:
         if len(pcm) != 64000:
             raise ValueError('BEATs expects two seconds of PCM16.')
         return float(self.model(self.features(pcm)[None])[0].item())
+
+
+SSLAM_FILES = {'xml': 'bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766',
+               'bin': 'ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b'}
+
+
+class SslamCry:
+    def __init__(self, path):
+        p = Path(path)
+        if p.name == 'sslam-babycry-2s-int8.xml':
+            for ext, expected in SSLAM_FILES.items():
+                if hashlib.sha256(p.with_suffix('.' + ext).read_bytes()).hexdigest() != expected:
+                    raise ValueError('SSLAM INT8 model checksum does not match')
+        self.model = ov.Core().compile_model(str(path), 'CPU', {'INFERENCE_NUM_THREADS': 4})
+        self.opts = knf.FbankOptions()
+        self.opts.frame_opts.dither = 0.0
+        self.opts.frame_opts.samp_freq = 16000.0
+        self.opts.frame_opts.frame_shift_ms = 10.0
+        self.opts.frame_opts.frame_length_ms = 25.0
+        self.opts.frame_opts.window_type = 'hanning'
+        self.opts.frame_opts.snip_edges = True
+        self.opts.mel_opts.num_bins = 128
+        self.opts.mel_opts.low_freq = 20.0
+        self.opts.mel_opts.high_freq = 0.0
+        self.opts.htk_compat = True
+        self.opts.use_energy = False
+
+    def features(self, pcm):
+        samples = np.frombuffer(pcm, '<i2').astype(np.float32) / 32768.0
+        samples = samples - float(samples.mean())
+        fb = knf.OnlineFbank(self.opts)
+        fb.accept_waveform(16000.0, samples.tolist())
+        out = np.zeros((208, 128), dtype=np.float32)
+        ready = min(fb.num_frames_ready, 208)
+        for i in range(ready):
+            out[i] = fb.get_frame(i)
+        return (out + 4.268) / (2.0 * 4.569)
+
+    def score(self, pcm):
+        if len(pcm) != 64000:
+            raise ValueError('SSLAM expects two seconds of PCM16.')
+        return float(self.model(self.features(pcm)[None, None])[0].item())
