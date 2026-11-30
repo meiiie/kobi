@@ -260,6 +260,7 @@ function renderEvents() {
     const last = groups.at(-1);
     const head = last?.[last.length - 1];
     if (head && groupable.has(row.kind) && head.kind === row.kind && head.feedback === row.feedback
+      && head.source === row.source && !Number.isFinite(head.position) && !Number.isFinite(row.position)
       && head.at - row.at <= 120_000) last.push(row);
     else groups.push([row]);
   }
