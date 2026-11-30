@@ -28,7 +28,7 @@ executable="$(plist_value :CFBundleExecutable)"
 version="$(plist_value :CFBundleShortVersionString)"
 build="$(plist_value :CFBundleVersion)"
 [[ "$executable" == CanhNoi ]]
-xcrun lipo -verify_arch arm64 "$app/$executable"
+xcrun lipo "$app/$executable" -verify_arch arm64
 
 mkdir -p "$work/package/Payload"
 ditto "$app" "$work/package/Payload/CanhNoi.app"
