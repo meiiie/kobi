@@ -1,8 +1,11 @@
+import { MultiTracker, projectHeadAxes } from './tracker.mjs';
+
 const size = 192;
 const fullFrame = { x: 0, y: 0, w: 1, h: 1 };
 const links = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12],
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
 const outerJoints = new Set([9, 10, 13, 14, 15, 16]);
+const trackColors = ['#38bdf8', '#fbbf24', '#34d399', '#a78bfa'];
 
 export function validRoi(value) {
   if (!value || typeof value !== 'object') return null;
@@ -29,14 +32,30 @@ export function visibleJoints(points, width, height) {
   return torso >= 3 && joints.filter(Boolean).length >= 5 ? joints : [];
 }
 
-export function visibleFaces(boxes, width, height) {
+function unletterbox([x, y, u, v], width, height) {
   const edge = Math.max(width, height);
   const dx = (edge - width) / 2, dy = (edge - height) / 2;
   const clip = n => Math.min(1, Math.max(0, n));
-  return boxes.map(([x, y, u, v]) => [
+  return [
     clip((x * edge - dx) / width), clip((y * edge - dy) / height),
     clip((u * edge - dx) / width), clip((v * edge - dy) / height),
-  ]).filter(([x, y, u, v]) => x < u && y < v);
+  ];
+}
+
+const inPicture = ([x, y, u, v]) => x < u && y < v;
+
+export function visibleFaces(boxes, width, height) {
+  return boxes.map(box => unletterbox(box, width, height)).filter(inPicture);
+}
+
+function visibleDetections(detections, width, height) {
+  return detections.map(({ box, ...rest }) => ({ ...rest, box: [...unletterbox(box, width, height), box[4]] }))
+    .filter(({ box }) => inPicture(box));
+}
+
+function torsoCenter(joints) {
+  const points = [5, 6, 11, 12].map(i => joints[i]).filter(Boolean);
+  return points.length >= 3 ? [0, 1].map(axis => points.reduce((sum, xy) => sum + xy[axis], 0) / points.length) : null;
 }
 
 function inputCanvas(edge) {
@@ -56,107 +75,269 @@ function drawVideoCrop(ctx, video, crop) {
     (edge - w) / 2, (edge - h) / 2, w, h);
 }
 
-async function infer({ctx, rgb}, kind, signal, scorer) {
+function readRgb({ ctx, rgb }) {
   const edge = ctx.canvas.width;
   const rgba = ctx.getImageData(0, 0, edge, edge).data;
   for (let i = 0, j = 0; i < rgba.length; i += 4) {
     rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2];
   }
-  return scorer.request(kind, rgb, signal);
+  return rgb;
+}
+
+async function request(scorer, kind, rgb, signal) {
+  const started = performance.now();
+  const value = await scorer.request(kind, rgb, signal);
+  return value == null ? null : { value, ms: Math.round(performance.now() - started) };
+}
+
+async function inferPose(scorer, input, signal) {
+  return request(scorer, 'pose', readRgb(input), signal);
+}
+
+const percentage = score => Math.round(score * 100) + '%';
+const signedAngle = angle => (Math.round(angle) > 0 ? '+' : '') + Math.round(angle) + '°';
+
+function drawBox(ctx, [x, y, u, v], text, color, width, height) {
+  ctx.strokeStyle = color;
+  ctx.strokeRect(x * width, y * height, (u - x) * width, (v - y) * height);
+  const textWidth = ctx.measureText(text).width + 8;
+  const left = Math.max(0, Math.min(x * width, width - textWidth));
+  const top = Math.max(0, y * height - 16);
+  ctx.fillStyle = '#0b1220e6';
+  ctx.fillRect(left, top, textWidth, 16);
+  ctx.fillStyle = color;
+  ctx.fillText(text, left + 4, top + 12);
+}
+
+function drawAxes(ctx, { box, yaw, pitch, roll }, width, height) {
+  const [x, y, u, v] = box;
+  const cx = (x + u) * width / 2, cy = (y + v) * height / 2;
+  const size = Math.min(44, Math.max(12, Math.min((u - x) * width, (v - y) * height) * .65));
+  const axes = projectHeadAxes(yaw, pitch, roll);
+  for (const [axis, color] of [['x', '#f87171'], ['y', '#4ade80'], ['z', '#60a5fa']]) {
+    const [dx, dy] = axes[axis];
+    const ex = cx + dx * size, ey = cy + dy * size;
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    if (axis !== 'z') continue;
+    ctx.beginPath();
+    const length = Math.hypot(dx, dy) * size;
+    if (length < 3) ctx.arc(ex, ey, 2.5, 0, 2 * Math.PI);
+    else {
+      const angle = Math.atan2(dy, dx);
+      const tip = Math.min(7, length);
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - tip * Math.cos(angle - .55), ey - tip * Math.sin(angle - .55));
+      ctx.lineTo(ex - tip * Math.cos(angle + .55), ey - tip * Math.sin(angle + .55));
+    }
+    ctx.fill();
+  }
 }
 
 export class VideoPose {
-  constructor(overlay, onError, onFaceChange, useFaceDetector, scorer, onObservation = null) {
+  constructor(overlay, onError, onFaceChange, useFaceDetector, scorer, onObservation = null,
+    { useHeadPose = false, usePose = true, onTelemetry = null } = {}) {
     this.scorer = scorer;
     this.overlay = overlay;
     this.onError = onError;
     this.onFaceChange = onFaceChange;
     this.onObservation = onObservation;
+    this.onTelemetry = onTelemetry;
+    this.useFaceDetector = useFaceDetector;
+    this.useHeadPose = useHeadPose;
+    this.usePose = usePose;
     this.face = new FaceVisibility();
+    this.bodyTracker = new MultiTracker();
+    this.headTracker = new MultiTracker();
     this.epoch = 0;
     this.ctx = inputCanvas(size);
     this.faceCtx = useFaceDetector ? inputCanvas(640) : null;
     this.controller = new AbortController();
   }
 
+  setInspect(enabled) {
+    if (this.inspect === enabled) return;
+    this.inspect = enabled;
+    if (enabled && this.useHeadPose) this.faceCtx ??= inputCanvas(640);
+    if (enabled) return;
+    this.resetInspection();
+    this.onTelemetry?.(null);
+    if (this.lastFrame && this.fresh(this.lastFrame)) this.draw(this.lastFrame);
+    else this.overlay.hidden = true;
+  }
+
+  fresh({ video, seconds, epoch }) {
+    const delay = video.currentTime - seconds;
+    return epoch === this.epoch && !this.controller.signal.aborted && !document.hidden && !video.paused && delay >= 0 && delay < .5;
+  }
+
+  async analyzeFaces(frame, signal) {
+    const runHead = this.inspect && this.useHeadPose && !this.headRequest;
+    if (!this.useFaceDetector && !runHead) return null;
+    if (!this.useFaceDetector) drawVideoCrop(this.faceCtx.ctx, frame.video, frame.crop);
+    const rgb = readRgb(this.faceCtx);
+    const face = this.useFaceDetector ? request(this.scorer, 'face', rgb, signal) : null;
+    if (runHead) void this.analyzeHeads(frame, rgb, signal);
+    return face;
+  }
+
+  async analyzeHeads(frame, rgb, signal) {
+    const pending = this.headRequest = new AbortController();
+    let result;
+    try {
+      result = await request(this.scorer, 'head', rgb, AbortSignal.any([pending.signal, signal]));
+    } catch { /* Inspection can continue while the head worker is unavailable. */ }
+    if (this.headRequest !== pending) return;
+    this.headRequest = null;
+    if (!this.fresh(frame)) return;
+    if (result?.value.head) {
+      const { bodies, heads } = result.value.head;
+      const { width, height, crop, seconds } = frame;
+      const visible = detections => visibleDetections(detections, width * crop.w, height * crop.h);
+      this.headFrame = {
+        seconds, ms: result.ms,
+        bodies: this.bodyTracker.update(visible(bodies.map(box => ({ box }))), seconds * 1000),
+        heads: this.headTracker.update(visible(heads), seconds * 1000),
+      };
+    } else this.headFrame = null;
+    if (this.lastFrame && this.fresh(this.lastFrame)) this.draw(this.lastFrame);
+  }
+
   async sample(video, crop = fullFrame) {
     if (this.lastDrawnAt != null && video.currentTime - this.lastDrawnAt >= .5) {
       this.overlay.hidden = true;
       this.label = '';
+      if (this.inspect) this.onTelemetry?.(null);
     }
     if (this.busy || this.controller.signal.aborted) return;
     this.busy = true;
     const epoch = this.epoch;
     const { videoWidth: width, videoHeight: height, currentTime } = video;
+    const frame = { video, crop, width, height, seconds: currentTime, epoch };
     try {
       const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(8000)]);
-      drawVideoCrop(this.faceCtx?.ctx ?? this.ctx.ctx, video, crop);
-      if (this.faceCtx) this.ctx.ctx.drawImage(this.faceCtx.ctx.canvas, 0, 0, size, size);
+      if (this.useFaceDetector) {
+        drawVideoCrop(this.faceCtx.ctx, video, crop);
+        if (this.usePose) this.ctx.ctx.drawImage(this.faceCtx.ctx.canvas, 0, 0, size, size);
+      } else if (this.usePose) drawVideoCrop(this.ctx.ctx, video, crop);
       const [body, face] = await Promise.allSettled([
-        infer(this.ctx, 'pose', signal, this.scorer),
-        this.faceCtx ? infer(this.faceCtx, 'face', signal, this.scorer) : null,
+        this.usePose ? inferPose(this.scorer, this.ctx, signal) : null,
+        this.analyzeFaces(frame, signal),
       ]);
       if (this.controller.signal.aborted || epoch !== this.epoch || document.hidden || video.paused) return;
       const delay = video.currentTime - currentTime;
       if (delay < 0 || delay >= 0.5) { this.reset(); return; }
-      if (body.status === 'rejected' && (!this.faceCtx || face.status === 'rejected')) throw new Error();
-      const boxes = face.value ? visibleFaces(face.value.boxes, width * crop.w, height * crop.h) : null;
-      const joints = body.value && !(boxes?.length > 1)
-        ? visibleJoints(body.value.points, width * crop.w, height * crop.h) : [];
-      const missing = this.faceCtx ? boxes?.length === 0 : body.value && !(joints[0] && (joints[1] || joints[2]));
+      if (body.status === 'rejected' && (!this.useFaceDetector || face.status === 'rejected')) throw new Error();
+      const faceResult = face.value?.value;
+      const bodyResult = body.value?.value;
+      const boxes = faceResult ? visibleFaces(faceResult.boxes, width * crop.w, height * crop.h) : null;
+      const multipleFaces = boxes?.length > 1;
+      const detectedJoints = bodyResult && (!multipleFaces || this.inspect)
+        ? visibleJoints(bodyResult.points, width * crop.w, height * crop.h) : [];
+      const joints = multipleFaces ? [] : detectedJoints;
+      const missing = this.useFaceDetector ? boxes?.length === 0 : bodyResult && !(joints[0] && (joints[1] || joints[2]));
       if (missing) this.unclearSince ??= currentTime;
       else this.unclearSince = null;
       this.label = '';
-      if (this.faceCtx && !boxes) this.label = 'Đang chờ bộ nhận diện mặt';
+      if (this.useFaceDetector && !boxes) this.label = 'Đang chờ bộ nhận diện mặt';
       else if (boxes?.length > 1) this.label = 'Có nhiều khuôn mặt';
       else if (this.unclearSince != null && currentTime - this.unclearSince >= 1) {
-        if (!this.faceCtx) this.label = 'Chưa theo dõi được mũi và mắt';
+        if (!this.useFaceDetector) this.label = 'Chưa theo dõi được mũi và mắt';
         else if (width >= 1280 && crop.w >= 0.99 && crop.h >= 0.99) this.label = 'Chưa thấy mặt · Bấm Chọn vùng quanh bé';
         else this.label = 'Chưa tìm thấy khuôn mặt';
       }
-      if (this.faceCtx && (!boxes || boxes.length > 1)) this.face.reset();
+      if (this.useFaceDetector && (!boxes || boxes.length > 1)) this.face.reset();
       else if (this.face.sample(joints, currentTime)) this.onFaceChange('faceLost', currentTime);
       else if (this.face.recovered) this.onFaceChange('faceRecovered', currentTime);
       if (this.onObservation) {
-        const torsoPts = [5, 6, 11, 12].map(i => joints[i]).filter(Boolean);
-        const torso = torsoPts.length >= 3
-          ? [0, 1].map(axis => torsoPts.reduce((v, xy) => v + xy[axis], 0) / torsoPts.length) : null;
         this.onObservation({
           faces: boxes ? boxes.length : null,
-          torso,
+          torso: torsoCenter(joints),
           faceVisible: Boolean((boxes && boxes.length === 1) || (joints[0] && (joints[1] || joints[2]))),
           seconds: currentTime,
         });
       }
-      const canvas = this.overlay;
-      canvas.width = 640;
-      canvas.height = Math.max(1, Math.round(640 * height / width));
-      const ctx = canvas.getContext('2d');
-      const drawWidth = canvas.width * crop.w, drawHeight = canvas.height * crop.h;
-      ctx.translate(canvas.width * crop.x, canvas.height * crop.y);
-      ctx.strokeStyle = '#49bdff'; ctx.fillStyle = 'white'; ctx.lineWidth = 2;
-      for (const [a, b] of links) {
-        if (!joints[a] || !joints[b]) continue;
-        ctx.beginPath();
-        ctx.moveTo(joints[a][0] * drawWidth, joints[a][1] * drawHeight);
-        ctx.lineTo(joints[b][0] * drawWidth, joints[b][1] * drawHeight);
-        ctx.stroke();
-      }
-      for (const joint of joints.filter(Boolean)) {
-        ctx.beginPath();
-        ctx.arc(joint[0] * drawWidth, joint[1] * drawHeight, 3, 0, 2 * Math.PI);
-        ctx.fill();
-      }
-      if (boxes?.length === 1) {
-        const [x, y, u, v] = boxes[0];
-        ctx.strokeStyle = '#44acff';
-        ctx.strokeRect(x * drawWidth, y * drawHeight, (u-x) * drawWidth, (v-y) * drawHeight);
-      }
-      canvas.hidden = !joints.length && boxes?.length !== 1;
-      this.lastDrawnAt = currentTime;
+      this.lastFrame = { ...frame, joints, boxes, detectedJoints, faceBoxes: faceResult?.boxes,
+        poseMs: body.value?.ms ?? null, faceMs: face.value?.ms ?? null };
+      this.draw(this.lastFrame);
     } catch {
       if (!this.controller.signal.aborted) this.onError();
     } finally { this.busy = false; }
+  }
+
+  draw(frame) {
+    const { video, width, height, crop, seconds, boxes } = frame;
+    const joints = this.inspect ? frame.detectedJoints : frame.joints;
+    const canvas = this.overlay;
+    canvas.width = 640;
+    canvas.height = Math.max(1, Math.round(640 * height / width));
+    const ctx = canvas.getContext('2d');
+    const drawWidth = canvas.width * crop.w, drawHeight = canvas.height * crop.h;
+    ctx.translate(canvas.width * crop.x, canvas.height * crop.y);
+    ctx.strokeStyle = '#49bdff'; ctx.fillStyle = 'white'; ctx.lineWidth = 2;
+    for (const [a, b] of links) {
+      if (!joints[a] || !joints[b]) continue;
+      ctx.beginPath();
+      ctx.moveTo(joints[a][0] * drawWidth, joints[a][1] * drawHeight);
+      ctx.lineTo(joints[b][0] * drawWidth, joints[b][1] * drawHeight);
+      ctx.stroke();
+    }
+    for (const joint of joints.filter(Boolean)) {
+      ctx.beginPath();
+      ctx.arc(joint[0] * drawWidth, joint[1] * drawHeight, 3, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    if (this.inspect) {
+      const age = video.currentTime - this.headFrame?.seconds;
+      const head = age >= 0 && age < .5 ? this.headFrame : null;
+      canvas.hidden = !this.drawInspection(ctx, frame, head, drawWidth, drawHeight);
+    } else if (boxes?.length === 1) {
+      const [x, y, u, v] = boxes[0];
+      ctx.strokeStyle = '#44acff';
+      ctx.strokeRect(x * drawWidth, y * drawHeight, (u-x) * drawWidth, (v-y) * drawHeight);
+      canvas.hidden = false;
+    } else canvas.hidden = !joints.length;
+    this.lastDrawnAt = seconds;
+  }
+
+  drawInspection(ctx, frame, head, width, height) {
+    const { faceBoxes, detectedJoints, poseMs, faceMs } = frame;
+    const faces = faceBoxes ? visibleDetections(faceBoxes.map(box => ({ box })), frame.width * frame.crop.w, frame.height * frame.crop.h) : [];
+    const bodies = head?.bodies ?? [], heads = head?.heads ?? [];
+    const color = id => trackColors[(id - 1) % trackColors.length];
+    ctx.font = '600 11px ui-monospace, monospace';
+    for (const { id, box } of bodies) drawBox(ctx, box, `#${id} Thân ${percentage(box[4])}`, color(id), width, height);
+    for (const { box } of faces) drawBox(ctx, box, `Mặt ${percentage(box[4])}`, '#7dd3fc', width, height);
+    for (const track of heads) {
+      const { id, box, yaw, pitch, roll } = track;
+      drawBox(ctx, box, `#${id} Đầu ${percentage(box[4])} Y${signedAngle(yaw)} P${signedAngle(pitch)} R${signedAngle(roll)}`,
+        color(id), width, height);
+      drawAxes(ctx, track, width, height);
+    }
+    const torso = torsoCenter(detectedJoints);
+    if (torso) {
+      ctx.beginPath();
+      ctx.arc(torso[0] * width, torso[1] * height, 4, 0, 2 * Math.PI);
+      ctx.fillStyle = 'white';
+      ctx.fill();
+    }
+    this.onTelemetry?.({
+      faceCount: faceBoxes ? faces.length : null, faceMs,
+      poseJoints: poseMs == null ? null : detectedJoints.filter(Boolean).length, poseMs,
+      bodyTracks: bodies.length, headTracks: heads.length, headMs: head?.ms ?? null, heads,
+    });
+    return faces.length || bodies.length || heads.length || detectedJoints.length;
+  }
+
+  resetInspection() {
+    this.headRequest?.abort();
+    this.headRequest = this.headFrame = null;
+    this.bodyTracker.reset();
+    this.headTracker.reset();
+    if (this.inspect) this.onTelemetry?.(null);
   }
 
   close() {
@@ -169,6 +350,8 @@ export class VideoPose {
     this.unclearSince = null;
     this.label = '';
     this.lastDrawnAt = null;
+    this.lastFrame = null;
+    this.resetInspection();
     this.face.reset();
     this.overlay.hidden = true;
   }

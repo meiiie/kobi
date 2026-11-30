@@ -222,6 +222,21 @@ h3 { font-size: 13px; line-height: 1.3; font-weight: 700; color: var(--quiet); t
   object-fit: contain;
 }
 #pose-overlay { pointer-events: none; }
+.ai-hud {
+  position: absolute;
+  z-index: 1;
+  inset: auto auto 8px 8px;
+  max-inline-size: calc(100% - 16px);
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: rgb(8 15 25 / 88%);
+  color: #f1f5f9;
+  font: 500 .75rem/1.4 ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
 .viewport:fullscreen { width: 100%; height: 100%; }
 
 .cover {

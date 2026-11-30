@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { HubBridge } from '../lib/hub.mjs';
+import { faceBytes } from '../lib/cry-classifier.mjs';
 import { Sessions } from '../lib/sessions.mjs';
 import { makeServer, makeSetupServer } from '../server.mjs';
 import { qrMatrix, qrSvg } from '../web/qr.mjs';
@@ -264,4 +265,62 @@ test('RTSP camera bridge enforces PC loopback, same-origin and private LAN IPv4 
   assert.equal((await fetch(vUrl + '/api/rtsp/stop', {
     method: 'POST', headers: { Origin: vUrl },
   })).status, 204);
+});
+
+test('RTSP head analysis requires the loopback viewer, same origin, an active bridge and a worker', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kobi-rtsp-head-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rtspScript = join(dir, 'bridge.cjs');
+  writeFileSync(rtspScript, `process.stdin.resume();
+    process.stdin.on('end', () => {
+      process.stderr.write(JSON.stringify({ ready: true }) + '\\n');
+      setInterval(() => {}, 1000);
+    });`);
+  const result = { bodies: [], heads: [], faces: [], ms: 2 };
+  const head = { score(input) { assert.equal(input.length, faceBytes); return result; }, close() {} };
+  const open = async (options) => {
+    const server = makeServer({ rtspScript, rtspPython: process.execPath, ...options });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const post = (path, type, body, origin) => fetch(base + path, { method: 'POST', body,
+      headers: { 'Content-Type': type, ...(origin && { Origin: origin }) } });
+    return {
+      config: () => fetch(base + '/api/config').then(res => res.json()),
+      start: () => post('/api/rtsp/start', 'application/json', JSON.stringify({ ip: '192.168.1.18' }), base),
+      score: (origin = base) => post('/api/rtsp-head', 'application/octet-stream', Buffer.alloc(faceBytes), origin),
+    };
+  };
+  const plain = await open({ head });
+  assert.equal((await plain.score()).status, 403);
+  const viewer = await open({ localViewer: true, head });
+  assert.equal((await viewer.config()).headPose, true);
+  assert.equal((await viewer.score()).status, 404);
+  assert.equal((await viewer.start()).status, 200);
+  assert.equal((await viewer.score('https://example.test')).status, 403);
+  assert.equal((await viewer.score(null)).status, 403);
+  assert.deepEqual(await (await viewer.score()).json(), { head: result });
+  const unavailable = await open({ localViewer: true, head: null });
+  assert.equal((await unavailable.config()).headPose, false);
+  assert.equal((await unavailable.start()).status, 200);
+  assert.equal((await unavailable.score()).status, 404);
+});
+
+test('live head analysis requires the current watch call', async t => {
+  const sessions = new Sessions();
+  const source = randomUUID(), watch = randomUUID();
+  sessions.join('source', source);
+  const { call } = sessions.join('watch', watch);
+  const result = { bodies: [], heads: [], faces: [], ms: 2 };
+  const head = { score: () => result, close() {} };
+  const server = makeServer({ sessions, localViewer: true, head });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (role, client, activeCall) => fetch(base + '/api/head', { method: 'POST', body: Buffer.alloc(faceBytes),
+    headers: { Origin: base, 'Content-Type': 'application/octet-stream', 'X-Monitor-Role': role,
+      'X-Monitor-Client': client, 'X-Monitor-Call': activeCall } });
+  assert.equal((await post('source', source, call)).status, 403);
+  assert.equal((await post('watch', watch, randomUUID())).status, 409);
+  assert.deepEqual(await (await post('watch', watch, call)).json(), { head: result });
 });

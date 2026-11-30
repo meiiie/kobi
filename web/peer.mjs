@@ -89,7 +89,7 @@ export class LocalPeer {
       if (signal.aborted || error.name === 'TimeoutError' || error instanceof TypeError) return null;
       throw error;
     }
-    if (this.call !== call || [409, 429, 503].includes(response.status)) return null;
+    if (this.call !== call || [409, 429, 503].includes(response.status) || (kind === 'head' && response.status === 404)) return null;
     if (!response.ok) throw new Error('Bộ phân tích chưa sẵn sàng.');
     const data = await response.json();
     return this.call === call ? data : null;

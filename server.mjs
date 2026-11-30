@@ -6,6 +6,7 @@ import { createServer as https } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ModelWorker, pcmBytes, poseBytes, beatsBytes, faceBytes } from './lib/cry-classifier.mjs';
+import { HeadPoseWorker } from './lib/head-worker.mjs';
 import { HubBridge } from './lib/hub.mjs';
 import { SessionError, Sessions } from './lib/sessions.mjs';
 
@@ -22,6 +23,7 @@ const assets = new Map([
   ['/events.mjs', ['events.mjs', 'text/javascript']],
   ['/pcm-worklet.mjs', ['pcm-worklet.mjs', 'text/javascript']],
   ['/pose.mjs', ['pose.mjs', 'text/javascript']],
+  ['/tracker.mjs', ['tracker.mjs', 'text/javascript']],
   ['/cry-audio.mjs', ['cry-audio.mjs', 'text/javascript']],
   ['/qr.mjs', ['qr.mjs', 'text/javascript']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
@@ -178,13 +180,30 @@ function configuredClassifier(env, kind = 'cry') {
   return null;
 }
 
+function findRtspPython(env) {
+  return [env.BABY_RTSP_PY, fileURLToPath(new URL('./.local/analysis-venv/Scripts/python.exe', import.meta.url)),
+    'D:\\DuAnTreEm\\.local\\analysis-venv\\Scripts\\python.exe'].find(path => path && existsSync(path)) ?? null;
+}
+
+function configuredHeadPose(env, rtspPython) {
+  const model = (configuredPath, name) => [configuredPath, fileURLToPath(new URL('./.local/face-check/' + name, import.meta.url)),
+    'D:\\DuAnTreEm\\.local\\face-check\\' + name].find(path => path && existsSync(path));
+  const python = rtspPython ?? (env.BABY_CRY_PY && existsSync(env.BABY_CRY_PY) ? env.BABY_CRY_PY : null);
+  const yolo = model(env.BABY_YOLO_MODEL, 'yolov9_t_wholebody34_0100_1x3x640x640.onnx');
+  const hfhpe = model(env.BABY_HFHPE_MODEL, 'hfhpe_yawnet_1x3x64x64_float32.webgpu.tflite');
+  return python && yolo && hfhpe && existsSync(new URL('./tools/head_pose_worker.py', import.meta.url))
+    ? new HeadPoseWorker(python, yolo, hfhpe) : null;
+}
+
 function connectionOptions(env) {
   const host = env.BABY_LAN_HOST || '127.0.0.1';
   const lan = Boolean(env.BABY_LAN_HOST);
   const port = Number(env.PORT ?? 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('PORT không hợp lệ.');
+  const rtspPython = findRtspPython(env);
   const models = { classifier: configuredClassifier(env), pose: configuredClassifier(env, 'pose'),
-    beats: configuredClassifier(env, 'beats'), face: configuredClassifier(env, 'face') };
+    beats: configuredClassifier(env, 'beats'), face: configuredClassifier(env, 'face'),
+    head: configuredHeadPose(env, rtspPython), rtspPython };
   if (!lan) return { host, port, tokens: null, tls: null, ...models };
   if (host !== '127.0.0.1' && (!isIPv4(host) || !/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(host))) {
     throw new Error('BABY_LAN_HOST phải là địa chỉ IPv4 riêng của máy trong LAN.');
@@ -279,8 +298,9 @@ ${hasCert ? `<div class="card"><h2>Android (Chrome)</h2>
 
 export function makeServer({
   host = '127.0.0.1', tls = null, tokens = null, sessions = new Sessions(), relaySessions = new Sessions(), hub = new HubBridge(),
-  classifier = null, pose = null, beats = null, face = null,
+  classifier = null, pose = null, beats = null, face = null, head = null,
   localViewer = false, pairing = null,
+  rtspPython = findRtspPython(process.env),
   rtspScript = fileURLToPath(new URL('./tools/rtsp_bridge.py', import.meta.url)),
 } = {}) {
   if ((host !== '127.0.0.1' || tokens) && (!tls || !tokens)) throw new Error('LAN cần HTTPS và khóa.');
@@ -290,15 +310,11 @@ export function makeServer({
   const models = [
     ['audio', 'cry', classifier, pcmBytes, 'score'], ['beats', 'beats', beats, beatsBytes, 'score'],
     ['pose', 'pose', pose, poseBytes, 'points'], ['face', 'face', face, faceBytes, 'boxes'],
+    ['head', 'head', head, faceBytes, 'head'],
   ];
   const fileWorkers = new Map(models.map(([file, , ...spec]) => ['/api/file-' + file, spec]));
   const rtspWorkers = new Map(models.map(([file, , ...spec]) => ['/api/rtsp-' + file, spec]));
   const liveWorkers = new Map(models.map(([, live, ...spec]) => ['/api/' + live, spec]));
-  const rtspPython = [
-    process.env.BABY_RTSP_PY,
-    fileURLToPath(new URL('./.local/analysis-venv/Scripts/python.exe', import.meta.url)),
-    'D:\\DuAnTreEm\\.local\\analysis-venv\\Scripts\\python.exe',
-  ].find(p => p && existsSync(p)) || null;
   const rtspAvailable = Boolean(localViewer && rtspPython && existsSync(rtspScript));
   let rtsp = null;
   const stopRtsp = (old = rtsp) => {
@@ -337,6 +353,7 @@ export function makeServer({
           hasPairing: Boolean(localViewer && pairing),
           rtsp: rtspAvailable,
           cry: Boolean(classifier), pose: Boolean(pose), beats: Boolean(beats), face: Boolean(face),
+          headPose: Boolean(head),
           beatsModel: isSslam ? 'sslam-int8' : beats ? 'beats' : null,
           cryConfirmThreshold: isSslam ? 0.10 : 0.24,
           cryConfirmExit: isSslam ? 0.05 : 0.12,
@@ -348,12 +365,18 @@ export function makeServer({
         if (!localViewer) throw new SessionError(403, 'Chỉ trạm PC cục bộ hỗ trợ Camera IP RTSP.');
         if (rtspWorkers.has(url.pathname)) {
           const [worker, bytes, field] = rtspWorkers.get(url.pathname);
-          if (!rtsp || !worker) throw new SessionError(404, 'Camera IP chưa hoạt động.');
+          const session = rtsp;
+          if (field === 'head' && !['127.0.0.1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) {
+            throw new SessionError(403, 'Chỉ trạm PC cục bộ hỗ trợ Camera IP RTSP.');
+          }
+          if (!session || !worker || (field === 'head' && !session.ready)) throw new SessionError(404, 'Camera IP chưa hoạt động.');
           if (request.method !== 'POST') throw new SessionError(405, 'Cần gửi dữ liệu bằng POST.');
           if (origin !== `http://${authority}`) throw new SessionError(403, 'Yêu cầu cần đến từ KoBi trên PC.');
           if (request.headers['content-type'] !== 'application/octet-stream') throw new SessionError(415, 'Định dạng đầu vào không hợp lệ.');
           const input = await readPayload(request, bytes);
+          if (field === 'head' && rtsp !== session) throw new SessionError(404, 'Camera IP chưa hoạt động.');
           const result = await worker.score(input);
+          if (field === 'head' && rtsp !== session) throw new SessionError(404, 'Camera IP chưa hoạt động.');
           reply(response, 200, { [field]: result });
           return;
         }
@@ -476,6 +499,7 @@ export function makeServer({
             stopRtsp(session);
             throw new SessionError(401, status?.error || 'Không mở được luồng RTSP.');
           }
+          session.ready = true;
           reply(response, 200, status);
           return;
         }
@@ -634,6 +658,7 @@ export function makeServer({
   } else {
     server.on('close', stopRtsp);
   }
+  server.on('close', () => head?.close());
   return server;
 }
 
@@ -689,8 +714,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           sourceKey: options.tokens.source,
           watchKey: options.tokens.watch,
         };
-        const { classifier, beats, pose, face } = options;
-        const viewer = makeServer({ localViewer: true, sessions, relaySessions, hub, classifier, beats, pose, face, pairing });
+        const { classifier, beats, pose, face, head, rtspPython } = options;
+        const viewer = makeServer({ localViewer: true, sessions, relaySessions, hub, classifier, beats, pose, face, head, rtspPython, pairing });
         viewer.once('error', () => console.error('Cổng xem trên PC đang được dùng. Có thể mở địa chỉ HTTPS bằng khóa xem.'));
         viewer.listen(port, '127.0.0.1', () => {
           console.log('KoBi trên PC · ' + localURL());

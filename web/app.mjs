@@ -81,6 +81,10 @@ let generation = 0;
 let videoEpoch;
 let analysis;
 let pose;
+let inspectAi = false;
+try { inspectAi = localStorage.getItem('kobi-inspect-ai') === '1'; } catch {}
+let poseTelemetry;
+let lastYamnetScore, lastSslamScore;
 let review;
 let messageOwner;
 const clips = new Map();
@@ -100,6 +104,8 @@ function status(state) {
   setBtnText($('file-pause'), state === 'paused' ? 'Phát tiếp' : 'Tạm dừng');
   if (state !== 'live') $('pose-overlay').hidden = true;
   $('pose').disabled = role !== 'watch' || state !== 'live';
+  $('inspect-ai').disabled = $('pose').disabled;
+  renderInspectionHud();
   $('mark-observation').disabled = !fileURL || !['live', 'paused'].includes(state);
   if (config?.localFiles) {
     if (state === 'live') $('state').querySelector('b').textContent = 'Đang phát';
@@ -424,7 +430,7 @@ function createPeer(key) {
       remote ??= new MediaStream();
       remote.addTrack(track);
       if (track.kind === 'video') {
-        if (config.pose && !pose) startPose();
+        if (!pose) startPose();
         if (!remote.getAudioTracks().length) $('audio-state').textContent = 'Chưa có luồng âm thanh';
         showStream(remote, epoch);
         scheduleRelay();
@@ -675,6 +681,8 @@ function stopAnalysis() {
   earlyCry = null;
   analysis?.close();
   analysis = null;
+  lastYamnetScore = lastSslamScore = null;
+  renderInspectionHud();
   crying.reset();
   setBtnText($('analyze-audio'), 'Nghe khóc');
   $('analyze-audio').setAttribute('aria-pressed', 'false');
@@ -689,6 +697,8 @@ async function toggleAnalysis() {
   try {
     next = new CryAudio(peer ?? (rtspActive ? rtspScorer : fileScorer), track, {
       score(score) {
+        lastYamnetScore = score;
+        renderInspectionHud();
         if (!Number.isFinite(score)) earlyCry = null;
         if (crying.sample(score) && !sustainedCry.active) {
           const clock = fileURL ? video.currentTime * 1000 : performance.now();
@@ -697,6 +707,10 @@ async function toggleAnalysis() {
         }
       },
       confirm: config.beats ? score => {
+        if (config.beatsModel === 'sslam-int8') {
+          lastSslamScore = score;
+          renderInspectionHud();
+        }
         if (!sustainedCry.sample(score)) return;
         const at = fileURL ? video.currentTime : performance.now() / 1000;
         const crySrc = crySource.attribute(fileURL ? video.currentTime * 1000 : performance.now());
@@ -715,6 +729,8 @@ async function toggleAnalysis() {
         if ($('cry-alert').checked) announce(eventNames.crySustained + ' · ' + crySourceNames[crySrc], { chime: true });
       } : null,
       confirmError() {
+        lastSslamScore = null;
+        renderInspectionHud();
         sustainedCry.reset();
         $('audio-state').textContent = 'YAMNet (dự phòng)';
         message('Bộ lọc phòng ồn tạm nghỉ. KoBi vẫn đang nghe tiếng khóc.');
@@ -740,18 +756,43 @@ async function toggleAnalysis() {
   }
 }
 
+function renderInspectionHud() {
+  const hud = $('ai-hud');
+  hud.hidden = !inspectAi || !pose || role !== 'watch' || lastState !== 'live';
+  if (hud.hidden) return;
+  const stats = poseTelemetry;
+  const timed = (count, label, ms) => ms == null ? '—' : `${count} ${label} (${ms} ms)`;
+  const visual = [];
+  if (config.face) visual.push(`YuNet: ${timed(stats?.faceCount, 'mặt', stats?.faceMs)}`);
+  if (config.pose) visual.push(`MoveNet: ${timed(stats?.poseJoints, 'khớp', stats?.poseMs)}`);
+  if (config.headPose) {
+    visual.push(`HFHPE: ${timed(stats?.headTracks, 'đầu', stats?.headMs)}`);
+    if (stats?.headMs != null) visual.push(`${stats.bodyTracks} thân`);
+    if (stats?.heads.length) visual.push('ID đầu: ' + stats.heads.map(({ id }) => `#${id}`).join(' '));
+  }
+  const audio = [];
+  if (config.cry) audio.push(`YAMNet: ${Number.isFinite(lastYamnetScore) ? lastYamnetScore.toFixed(2) : '—'}`);
+  if (config.beatsModel === 'sslam-int8') audio.push(`SSLAM: ${Number.isFinite(lastSslamScore) ? lastSslamScore.toFixed(2) : '—'}`);
+  const text = [visual.join(' · '), audio.join(' · ')].filter(Boolean).join('\n');
+  if (hud.textContent !== text) hud.textContent = text;
+}
+
 function stopPose() {
   pose?.close();
   pose = null;
+  poseTelemetry = null;
+  $('inspect-ai').setAttribute('aria-pressed', 'false');
+  renderInspectionHud();
   crySource.reset();
   $('pose').setAttribute('aria-pressed', 'false');
 }
 
 function startPose() {
+  if (!config.pose && !(inspectAi && (config.face || config.headPose))) return;
   pose = new VideoPose($('pose-overlay'), () => {
     stopPose();
     message('Bộ phân tích hình ảnh chưa sẵn sàng.');
-  }, (kind, seconds) => addEvent(kind, null, fileURL ? seconds : null), config.face, peer ?? (rtspActive ? rtspScorer : fileScorer), obs => {
+  }, (kind, seconds) => addEvent(kind, null, fileURL ? seconds : null), config.face, peer ?? (rtspActive ? rtspScorer : fileScorer), config.pose ? obs => {
     crySource.observe({
       now: fileURL ? obs.seconds * 1000 : performance.now(),
       clear: quality === true && !poorSamples,
@@ -760,10 +801,38 @@ function startPose() {
       faceVisible: obs.faceVisible,
       motionRatio: motion.ratio,
     });
+  } : null, {
+    usePose: Boolean(config.pose), useHeadPose: config.headPose,
+    onTelemetry(stats) {
+      poseTelemetry = stats;
+      renderInspectionHud();
+    },
   });
-  $('pose').setAttribute('aria-pressed', 'true');
+  pose.setInspect(inspectAi);
+  $('inspect-ai').setAttribute('aria-pressed', String(inspectAi));
+  $('pose').setAttribute('aria-pressed', String(Boolean(config.pose)));
+  renderInspectionHud();
 }
-$('pose').addEventListener('click', () => pose ? stopPose() : startPose());
+
+function setInspection(enabled) {
+  inspectAi = enabled;
+  try { localStorage.setItem('kobi-inspect-ai', enabled ? '1' : '0'); } catch {}
+  if (enabled && !pose) startPose();
+  else if (!enabled && !config.pose) stopPose();
+  else pose?.setInspect(enabled);
+  poseTelemetry = null;
+  $('inspect-ai').setAttribute('aria-pressed', String(enabled && Boolean(pose)));
+  renderInspectionHud();
+}
+
+$('pose').addEventListener('click', () => {
+  if (!pose) return startPose();
+  if (inspectAi) setInspection(false);
+  stopPose();
+});
+$('inspect-ai').addEventListener('click', () => {
+  if (role === 'watch' && lastState === 'live' && !$('inspect-ai').hidden) setInspection(!inspectAi || !pose);
+});
 
 function formatPosition(seconds) {
   return [Math.floor(seconds / 60), Math.floor(seconds % 60).toString().padStart(2, '0')].join(':');
@@ -777,7 +846,7 @@ const fileScorer = {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: pcm,
       signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]), redirect: 'error',
     });
-    if (reply.status === 429) return null;
+    if (reply.status === 429 || (kind === 'head' && reply.status === 404)) return null;
     if (!reply.ok) throw new Error('Bộ phân tích âm thanh chưa sẵn sàng.');
     return reply.json();
   },
@@ -840,7 +909,7 @@ async function openRtsp(event) {
     video.onended = video.onerror = onRtspError;
     const attachRtspTracks = () => {
       if (generation !== current || !rtspActive) return;
-      if (config.pose && !pose) startPose();
+      if (!pose) startPose();
       showStream(null, 'rtsp-' + current);
       if (!remote) {
         remote = video.captureStream?.();
@@ -920,7 +989,7 @@ async function openFile(file) {
     await video.play();
     if (generation !== current) return;
     if (!video.videoWidth) throw new Error('Tệp cần có hình ảnh.');
-    if (config.pose) startPose();
+    startPose();
     showStream(null, current);
     remote = video.captureStream?.();
     const audio = Boolean(remote?.getAudioTracks().length);
@@ -1286,6 +1355,7 @@ try {
   $('analyze-audio').hidden = role !== 'watch' || !config.cry;
   $('cry-alert-label').hidden = role !== 'watch' || !config.beats;
   $('pose').hidden = role !== 'watch' || !config.pose;
+  $('inspect-ai').hidden = role !== 'watch' || !(config.pose || config.face || config.headPose);
   if (config.localFiles) {
     if (role === 'source') location.replace('/');
     $('title').textContent = 'Phân tích video';
