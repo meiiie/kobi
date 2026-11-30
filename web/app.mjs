@@ -4,6 +4,7 @@ import { CryAudio } from './cry-audio.mjs';
 import { CryEpisodes, CrySourceAttribution, LiveMonitor, MotionDetector, SustainedCry } from './monitor.mjs';
 import { LocalPeer } from './peer.mjs';
 import { qrSvg } from './qr.mjs';
+import { RtspMsePlayer } from './rtsp-player.mjs';
 
 const $ = id => document.getElementById(id);
 const setBtnText = (el, text) => {
@@ -56,6 +57,8 @@ let hubCmdSeq = 0;
 let source;
 let fileURL;
 let rtspActive = false;
+let rtspPlayer;
+let resumeRtsp;
 let fileResult = '';
 let connection;
 let remote;
@@ -534,9 +537,12 @@ async function closeSession(keepStats = false) {
   const closing = ++generation;
   const previousPeer = peer;
   const previousFile = fileURL;
+  const previousRtspPlayer = rtspPlayer;
   const wasRtsp = rtspActive;
   fileURL = null;
   rtspActive = false;
+  rtspPlayer = null;
+  resumeRtsp = null;
   peer = null;
   stopRelay();
   if (wasRtsp) void fetch('/api/rtsp/stop', { method: 'POST', keepalive: true }).catch(() => {});
@@ -545,10 +551,13 @@ async function closeSession(keepStats = false) {
   if (previousFile || wasRtsp) {
     video.onended = video.onerror = null;
     remote?.getTracks().forEach(track => track.stop());
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-    if (previousFile) URL.revokeObjectURL(previousFile);
+    previousRtspPlayer?.stop();
+    if (previousFile) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(previousFile);
+    }
     $('file').value = '';
   }
   source?.getTracks().forEach(track => track.stop());
@@ -809,8 +818,15 @@ async function openRtsp(event) {
     $('transport').textContent = `RTSP (${data.video}${data.audio ? ' · ' + data.audio : ''})`;
     $('disconnect').disabled = false;
     monitor.replace('rtsp-' + current);
-    video.src = `/api/rtsp/stream?t=${Date.now()}`;
-    video.onerror = () => { if (generation === current) void closeSession().then(() => message('Luồng Camera IP bị ngắt. Bấm Kết nối Camera IP để nối lại.')); };
+    const onRtspError = () => {
+      if (generation !== current) return;
+      const closing = closeSession();
+      const closedGeneration = generation;
+      void closing.then(() => {
+        if (generation === closedGeneration) message('Luồng Camera IP bị ngắt. Bấm Kết nối Camera IP để nối lại.');
+      });
+    };
+    video.onended = video.onerror = onRtspError;
     const attachRtspTracks = () => {
       if (generation !== current || !rtspActive) return;
       if (config.pose && !pose) startPose();
@@ -831,8 +847,10 @@ async function openRtsp(event) {
       scheduleRelay();
       publishHubState();
     };
-    const startPlayback = async () => {
-      if (generation !== current || !rtspActive) return;
+    let playPending = false;
+    resumeRtsp = async () => {
+      if (generation !== current || playPending) return;
+      playPending = true;
       try {
         await video.play();
         if (generation !== current || !rtspActive) return;
@@ -842,20 +860,16 @@ async function openRtsp(event) {
         if (generation !== current || !rtspActive) return;
         if (playErr?.name === 'AbortError' || playErr?.name === 'NotAllowedError') {
           message('Giữ tab KoBi mở (hoặc bấm vào khung hình) để trình duyệt phát Camera IP.');
-          const retry = () => {
-            if (document.hidden || generation !== current || !rtspActive) return;
-            document.removeEventListener('visibilitychange', retry);
-            viewport.removeEventListener('click', retry);
-            void startPlayback();
-          };
-          document.addEventListener('visibilitychange', retry);
-          viewport.addEventListener('click', retry);
-          return;
+        } else {
+          onRtspError();
         }
-        throw playErr;
+      } finally {
+        playPending = false;
       }
     };
-    await startPlayback();
+    rtspPlayer = new RtspMsePlayer(video, '/api/rtsp/stream', data.mime);
+    void rtspPlayer.start().catch(onRtspError);
+    await resumeRtsp();
   } catch (err) {
     if (generation !== current) return;
     await closeSession();
@@ -1015,11 +1029,12 @@ $('replay').addEventListener('close', () => {
   player.load();
 });
 viewport.addEventListener('click', () => {
-  if (video.srcObject || rtspActive) void video.play().catch(() => {});
+  if (rtspActive) void resumeRtsp?.();
+  else if (video.srcObject) void video.play().catch(() => {});
   else if (config?.localFiles && lastState === 'idle') $('file').click();
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && rtspActive && video.paused) void video.play().catch(() => {});
+  if (!document.hidden && rtspActive && video.paused) void resumeRtsp?.();
 });
 viewport.addEventListener('dragover', event => {
   if (!config?.localFiles) return;

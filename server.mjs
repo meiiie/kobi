@@ -18,6 +18,7 @@ const assets = new Map([
   ['/app.mjs', ['app.mjs', 'text/javascript']],
   ['/peer.mjs', ['peer.mjs', 'text/javascript']],
   ['/monitor.mjs', ['monitor.mjs', 'text/javascript']],
+  ['/rtsp-player.mjs', ['rtsp-player.mjs', 'text/javascript']],
   ['/events.mjs', ['events.mjs', 'text/javascript']],
   ['/pcm-worklet.mjs', ['pcm-worklet.mjs', 'text/javascript']],
   ['/pose.mjs', ['pose.mjs', 'text/javascript']],
@@ -30,6 +31,58 @@ const assets = new Map([
 const identifier = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{43,86}$/;
 const isID = value => typeof value === 'string' && identifier.test(value);
+const rtspGopLimit = 4 * 1024 * 1024;
+
+function* mp4Children(box) {
+  for (let start = 8; start + 8 <= box.length;) {
+    const end = start + box.readUInt32BE(start);
+    if (end < start + 8 || end > box.length) return;
+    yield [box.toString('ascii', start + 4, start + 8), box.subarray(start, end)];
+    start = end;
+  }
+}
+
+function startsWithVideoKeyframe(moof) {
+  for (const [type, traf] of mp4Children(moof)) {
+    if (type !== 'traf') continue;
+    let defaults;
+    for (const [kind, box] of mp4Children(traf)) {
+      if (box.length < 16) continue;
+      const flags = box.readUIntBE(9, 3);
+      if (kind === 'tfhd') {
+        // The bridge adds video first, so the MP4 muxer assigns it track ID 1.
+        if (box.readUInt32BE(12) !== 1) break;
+        const offset = 16 + (flags & 0x01 ? 8 : 0) + (flags & 0x02 ? 4 : 0)
+          + (flags & 0x08 ? 4 : 0) + (flags & 0x10 ? 4 : 0);
+        if (flags & 0x20 && offset + 4 <= box.length) defaults = box.readUInt32BE(offset);
+      } else if (kind === 'trun' && box.readUInt32BE(12) > 0) {
+        let offset = 16 + (flags & 0x01 ? 4 : 0);
+        let sampleFlags = defaults;
+        if (flags & 0x04) {
+          if (offset + 4 > box.length) return false;
+          sampleFlags = box.readUInt32BE(offset);
+        } else if (flags & 0x400) {
+          offset += (flags & 0x100 ? 4 : 0) + (flags & 0x200 ? 4 : 0);
+          if (offset + 4 > box.length) return false;
+          sampleFlags = box.readUInt32BE(offset);
+        }
+        return sampleFlags !== undefined && !(sampleFlags & 0x10000) && (sampleFlags >>> 24 & 3) !== 1;
+      }
+    }
+  }
+  return false;
+}
+
+function writeRtsp(client, bytes) {
+  const { res } = client;
+  if (res.destroyed || res.writableEnded) return false;
+  if (res.writableLength && res.writableLength + bytes.length > rtspGopLimit) {
+    res.destroy();
+    return false;
+  }
+  res.write(bytes);
+  return true;
+}
 
 function sameToken(expected, actual) {
   const left = Buffer.from(expected);
@@ -248,9 +301,8 @@ export function makeServer({
   ].find(p => p && existsSync(p)) || null;
   const rtspAvailable = Boolean(localViewer && rtspPython && existsSync(rtspScript));
   let rtsp = null;
-  const stopRtsp = () => {
-    if (!rtsp) return;
-    const old = rtsp;
+  const stopRtsp = (old = rtsp) => {
+    if (!old || old !== rtsp) return;
     rtsp = null;
     for (const client of old.clients) { try { client.res.end(); } catch {} }
     old.clients.clear();
@@ -307,16 +359,20 @@ export function makeServer({
         }
         if (url.pathname === '/api/rtsp/stream' && request.method === 'GET') {
           if (!rtsp) { reply(response, 404, { error: 'Chưa kết nối Camera IP.' }); return; }
+          const session = rtsp;
           request.socket?.setTimeout(0);
+          request.socket?.setNoDelay(true);
           response.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
+          response.flushHeaders?.();
           const client = { res: response, synced: false };
-          if (rtsp.initSegment) {
-            response.write(rtsp.initSegment);
-            for (const frag of rtsp.gopFrags) response.write(frag);
-            if (rtsp.gopFrags.length) client.synced = true;
+          session.clients.add(client);
+          response.once('close', () => session.clients.delete(client));
+          if (session.initSegment && writeRtsp(client, session.initSegment)) {
+            for (const frag of session.gopFrags) {
+              if (!writeRtsp(client, frag)) return;
+            }
+            client.synced = session.gopFrags.length > 0;
           }
-          rtsp.clients.add(client);
-          request.on('close', () => rtsp?.clients.delete(client));
           return;
         }
         if (request.method !== 'POST') throw new SessionError(405, 'Phương thức không hợp lệ.');
@@ -337,7 +393,7 @@ export function makeServer({
           const child = spawn(rtspPython, [rtspScript], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
           const session = {
             child, initBoxes: [], initSegment: null, pendingMoof: null, gopFrags: [], gopBytes: 0,
-            buf: Buffer.alloc(0), clients: new Set(), ready: false,
+            buf: Buffer.alloc(0), clients: new Set(),
           };
           rtsp = session;
           const emitBox = (type, box) => {
@@ -347,35 +403,30 @@ export function makeServer({
                 if (type === 'moov') {
                   session.initSegment = Buffer.concat(session.initBoxes);
                   session.initBoxes = [];
-                  for (const c of session.clients) {
-                    if (!c.res.destroyed && !c.res.writableEnded) c.res.write(session.initSegment);
-                  }
+                  for (const c of session.clients) writeRtsp(c, session.initSegment);
                 }
               }
               return;
             }
             if (type === 'moof') {
-              session.pendingMoof = box;
+              session.pendingMoof = { box, keyframe: startsWithVideoKeyframe(box) };
               return;
             }
             if (type === 'mdat' && session.pendingMoof) {
-              const frag = Buffer.concat([session.pendingMoof, box]);
+              const { box: moof, keyframe } = session.pendingMoof;
+              const frag = Buffer.concat([moof, box]);
               session.pendingMoof = null;
-              if (session.gopBytes + frag.length > 8 * 1024 * 1024) {
+              if (keyframe || session.gopBytes + frag.length > rtspGopLimit) {
                 session.gopFrags = [];
                 session.gopBytes = 0;
               }
-              session.gopFrags.push(frag);
-              session.gopBytes += frag.length;
-              for (const c of session.clients) {
-                if (c.res.destroyed || c.res.writableEnded) continue;
-                c.synced = true;
-                c.res.write(frag);
+              if (frag.length <= rtspGopLimit && (keyframe || session.gopFrags.length)) {
+                session.gopFrags.push(frag);
+                session.gopBytes += frag.length;
               }
-              return;
-            }
-            for (const c of session.clients) {
-              if (c.synced && !c.res.destroyed && !c.res.writableEnded) c.res.write(box);
+              for (const c of session.clients) {
+                if ((keyframe || c.synced) && writeRtsp(c, frag)) c.synced = true;
+              }
             }
           };
           child.stdout.on('data', chunk => {
@@ -391,12 +442,11 @@ export function makeServer({
               emitBox(type, box);
             }
           });
-          child.on('exit', () => {
-            if (rtsp === session) stopRtsp();
-          });
+          child.on('close', () => stopRtsp(session));
+          child.stdin.on('error', () => {});
           const status = await new Promise((resolve, reject) => {
             let buf = '';
-            const timer = setTimeout(() => { stopRtsp(); reject(new SessionError(504, 'Hết thời gian kết nối camera RTSP.')); }, 12_000);
+            const timer = setTimeout(() => { stopRtsp(session); reject(new SessionError(504, 'Hết thời gian kết nối camera RTSP.')); }, 12_000);
             const onErr = chunk => {
               buf += chunk.toString('utf8');
               const nl = buf.indexOf('\n');
@@ -407,9 +457,14 @@ export function makeServer({
               catch { reject(new SessionError(502, 'Phản hồi RTSP không hợp lệ.')); }
             };
             child.stderr.on('data', onErr);
-            child.once('exit', code => {
+            child.once('close', code => {
               clearTimeout(timer);
               reject(new SessionError(502, `Không kết nối được camera RTSP (mã ${code}).`));
+            });
+            child.once('error', () => {
+              clearTimeout(timer);
+              stopRtsp(session);
+              reject(new SessionError(502, 'Không khởi động được cầu nối Camera IP.'));
             });
             child.stdin.end(JSON.stringify({
               ip, port: Number(body.port || 554), user: String(body.user ?? 'admin'),
@@ -417,10 +472,9 @@ export function makeServer({
             }) + '\n');
           });
           if (!status?.ready) {
-            stopRtsp();
+            stopRtsp(session);
             throw new SessionError(401, status?.error || 'Không mở được luồng RTSP.');
           }
-          session.ready = true;
           reply(response, 200, status);
           return;
         }
