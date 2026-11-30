@@ -89,6 +89,7 @@ function status(state) {
   }
   $('cover').hidden = state === 'live' || state === 'paused';
   workspace?.classList.toggle('is-idle', state === 'idle');
+  workspace?.classList.toggle('is-session', state !== 'idle' && !config?.localFiles);
   if (fileURL) $('analyze-audio').disabled = state !== 'live' || !remote?.getAudioTracks().length;
   $('file-pause').hidden = !fileURL;
   setBtnText($('file-pause'), state === 'paused' ? 'Phát tiếp' : 'Tạm dừng');
@@ -107,7 +108,7 @@ function status(state) {
     $('cover').classList.remove('clickable');
     if (role === 'source' && state === 'idle') {
       $('cover-title').textContent = 'Sẵn sàng phát camera';
-      $('cover-text').textContent = 'Nhập khóa phát rồi bấm Bắt đầu phát.';
+      $('cover-text').textContent = '';
     }
   }
   $('quality').hidden = state !== 'live' || quality !== false;
@@ -1015,8 +1016,8 @@ function renderPairDialog() {
   $('pair-qr').innerHTML = qrSvg(qrPayload);
   $('pair-url').textContent = `${pairingInfo.lanUrl}${path}`;
   $('pair-desc').textContent = isSource
-    ? 'Quét bằng App KoBi trên iPad/iPhone (không cần cài chứng chỉ) hoặc camera Android/iPad để phát hình và tiếng.'
-    : 'Quét bằng App KoBi hoặc Safari trên iPhone/iPad để xem camera ngay trong Wi-Fi nhà.';
+    ? 'Quét bằng app KoBi hoặc camera điện thoại.'
+    : 'Quét bằng app KoBi hoặc Safari.';
   const hasSetup = Boolean(pairingInfo.setupUrl);
   $('pair-cert-box').hidden = !hasSetup;
   if (hasSetup && !$('setup-qr').innerHTML) {
@@ -1113,7 +1114,6 @@ setInterval(async () => {
 }, 1_000);
 if (role === 'source') {
   $('title').textContent = 'Nguồn camera';
-  $('subtitle').textContent = 'Chọn thiết bị phát hình và giữ trang này mở.';
   $('journal').hidden = true;
   $('settings-alerts').hidden = true;
   $('settings-advanced').hidden = true;
@@ -1137,7 +1137,6 @@ try {
   if (config.localFiles) {
     if (role === 'source') location.replace('/');
     $('title').textContent = 'Phân tích video';
-    $('subtitle').textContent = 'Xử lý hoàn toàn trong RAM trên máy này, không gửi hình ra ngoài.';
     $('connect-title').textContent = 'Video trên máy';
     $('connect-form').hidden = true;
     $('file-controls').hidden = false;
@@ -1146,7 +1145,7 @@ try {
     $('pose').hidden = !config.pose;
     document.querySelector('nav').hidden = true;
     $('local-note-text').textContent = 'Trên máy này';
-    $('connect-hint').textContent = 'Tệp chọn sẽ phát và phân tích ngay trong khung hình.';
+    $('connect-hint').textContent = 'Phát và phân tích ngay trên máy này.';
     $('disconnect').textContent = 'Dừng';
     $('camera-label').textContent = 'Video';
     status('idle');
@@ -1158,10 +1157,10 @@ try {
     }
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
     $('connect-hint').textContent = config.localViewer
-      ? (config.hasPairing ? 'Bấm Kết nối rồi bấm Ghép máy ở góc trên để quét QR trên Android / iPad / iPhone.' : 'Bấm Kết nối rồi mở nguồn camera trên điện thoại hoặc iPad.')
+      ? (config.hasPairing ? 'Bấm Kết nối, rồi Ghép máy để quét QR.' : 'Bấm Kết nối, rồi mở nguồn camera.')
       : pairedFromQR
-        ? (role === 'source' ? 'Đã nhận khóa từ mã QR · Bấm Bắt đầu phát.' : 'Đã nhận khóa từ mã QR · Bấm Kết nối.')
-        : role === 'source' ? 'Nhập khóa phát để bắt đầu gửi hình.' : 'Nhập khóa xem để kết nối với nguồn camera.';
+        ? 'Đã nhận khóa từ mã QR.'
+        : role === 'source' ? 'Nhập khóa phát.' : 'Nhập khóa xem.';
   }
 } catch {
   message('Không đọc được cấu hình máy chủ.');
