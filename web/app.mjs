@@ -1077,7 +1077,7 @@ let pairedFromQR = false;
     $('key').value = qrKey;
     if (role === 'source') $('microphone').checked = true;
     pairedFromQR = true;
-  }
+  } else if (role === 'source' && storedKey()) $('microphone').checked = true;
 }
 document.addEventListener('keydown', event => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
