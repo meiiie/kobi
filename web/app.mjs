@@ -616,11 +616,7 @@ function beginRecord() {
     const recorder = new MediaRecorder(videoOnly, { videoBitsPerSecond: 1_200_000 });
     capturing = recorder;
     const timer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 8_000);
-    const startedAt = performance.now();
-    const tick = setInterval(() => {
-      const left = Math.max(1, Math.ceil(8 - (performance.now() - startedAt) / 1000));
-      if (capturing === recorder) setBtnText($('record'), `Đang ghi · ${left} giây`);
-    }, 250);
+    let tick = 0;
     recorder.ondataavailable = ({ data }) => {
       total += data.size;
       if (total <= 2_500_000 && data.size) chunks.push(data);
@@ -646,6 +642,11 @@ function beginRecord() {
       renderStatus();
     };
     recorder.start(500);
+    const startedAt = performance.now();
+    tick = setInterval(() => {
+      const left = Math.max(1, Math.ceil(8 - (performance.now() - startedAt) / 1000));
+      if (capturing === recorder) setBtnText($('record'), `Đang ghi · ${left} giây`);
+    }, 250);
     setBtnText($('record'), 'Đang ghi · 8 giây');
     renderStatus();
   } catch {
