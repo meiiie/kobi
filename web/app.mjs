@@ -532,12 +532,19 @@ async function openSession(event) {
 }
 
 let screenLock = null;
+let screenPending = false;
 async function holdScreen() {
-  if (role !== 'source' || !peer || document.hidden || screenLock || !navigator.wakeLock) return;
+  if (role !== 'source' || !peer || document.hidden || screenLock || screenPending || !navigator.wakeLock) return;
+  const owner = generation;
+  screenPending = true;
   try {
-    screenLock = await navigator.wakeLock.request('screen');
-    screenLock.addEventListener('release', () => { screenLock = null; });
-  } catch {}
+    const lock = await navigator.wakeLock.request('screen');
+    if (owner !== generation || !peer) return void lock.release().catch(() => {});
+    screenLock = lock;
+    lock.addEventListener('release', () => { if (screenLock === lock) screenLock = null; });
+  } catch {} finally {
+    screenPending = false;
+  }
 }
 
 async function closeSession(keepStats = false) {
