@@ -259,7 +259,7 @@ function renderEvents() {
   for (const row of rows) {
     const last = groups.at(-1);
     const head = last?.[last.length - 1];
-    if (head && groupable.has(row.kind) && head.kind === row.kind && head.feedback === row.feedback
+    if (head && last.length < 20 && groupable.has(row.kind) && head.kind === row.kind && head.feedback === row.feedback
       && head.source === row.source && !Number.isFinite(head.position) && !Number.isFinite(row.position)
       && head.at - row.at <= 120_000) last.push(row);
     else groups.push([row]);
