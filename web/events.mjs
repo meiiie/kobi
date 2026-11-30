@@ -56,8 +56,9 @@ export class EventJournal {
     const known = this.rows.find(row => row.id === id);
     if (known) {
       known.feedback = Object.hasOwn(feedbackNames, feedback) ? feedback : null;
+      known.kind = kind;
       this.persist();
-      return null;
+      return known;
     }
     const row = { id, at, kind, position: null, score: null, hub: true,
       feedback: Object.hasOwn(feedbackNames, feedback) ? feedback : null,

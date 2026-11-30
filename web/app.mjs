@@ -433,12 +433,13 @@ function applyHub(sync, snapshot) {
   $('analyze-audio').setAttribute('aria-pressed', String(Boolean(state?.aiAudioOn)));
   $('pose').setAttribute('aria-pressed', String(Boolean(state?.aiPoseOn)));
   $('analyze-audio').disabled = $('pose').disabled = !snapshot.hubOnline;
-  let added = false;
   for (const entry of [...(snapshot.events ?? [])].reverse()) {
     if (!hubKinds.has(entry.kind)) continue;
+    const seenKind = sync.seen.get(entry.id);
+    if (seenKind !== undefined && !journal.rows.some(row => row.id === entry.id)) continue;
     const row = journal.adopt(entry);
-    added ||= Boolean(row);
-    if (row && !sync.first && row.kind === 'crySustained' && $('cry-alert').checked) {
+    sync.seen.set(entry.id, entry.kind);
+    if (row && seenKind !== entry.kind && !sync.first && row.kind === 'crySustained' && $('cry-alert').checked) {
       announce(eventNames.crySustained + (row.source ? ' · ' + crySourceNames[row.source] : ''), { chime: true });
     }
   }
@@ -448,7 +449,7 @@ function applyHub(sync, snapshot) {
 
 function startHubSync(key) {
   stopHubSync();
-  const sync = { key, first: true, state: null, timer: 0 };
+  const sync = { key, first: true, state: null, timer: 0, seen: new Map() };
   hubSync = sync;
   const tick = async () => {
     try {
