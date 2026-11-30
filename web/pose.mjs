@@ -180,7 +180,7 @@ export class VideoPose {
     if (!this.useFaceDetector) drawVideoCrop(this.faceCtx.ctx, frame.video, frame.crop);
     const rgb = readRgb(this.faceCtx);
     const face = this.useFaceDetector ? request(this.scorer, 'face', rgb, signal) : null;
-    if (runHead) void this.analyzeHeads(frame, rgb.slice(), signal);
+    if (runHead) void this.analyzeHeads(frame, rgb, signal);
     return face;
   }
 
