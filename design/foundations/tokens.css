@@ -1,0 +1,59 @@
+/* KoBi · Quiet Instrument. Runtime source of truth, served at /design/tokens.css. */
+:root {
+  color-scheme: light;
+  --paper: #f6f5f1;
+  --card: #fdfcf9;
+  --subtle: #eeede7;
+  --ink: #272c28;
+  --quiet: #656a63;
+  --line: #dcded5;
+  --accent: #375b49;
+  --accent-hover: #274535;
+  --accent-soft: #e5ece3;
+  --action: #2c3930;
+  --action-ink: #fff;
+  --alert: #a43e31;
+  --alert-soft: #f8e9e4;
+  --ok: #356445;
+  --ok-soft: #e5eee3;
+  --warn: #805414;
+  --warn-soft: #f4ecd9;
+  --viewport-bg: #141916;
+  --cover-bg: #eaece5;
+  --cover-ink: #3f5144;
+  --cover-quiet: #626c61;
+  --cover-line: #a4afa0;
+  --font: 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --rail-width: 192px;
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --ease-out: cubic-bezier(.19, 1, .22, 1);
+  --ease-press: cubic-bezier(.32, .72, 0, 1);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #181c19;
+  --card: #202520;
+  --subtle: #292f29;
+  --ink: #e5e8de;
+  --quiet: #a1aa9d;
+  --line: #373e35;
+  --accent: #b0c7a7;
+  --accent-hover: #c7dabc;
+  --accent-soft: #303e2d;
+  --action: #c3d2b8;
+  --action-ink: #1c281c;
+  --alert: #f0a18d;
+  --alert-soft: #3d2b25;
+  --ok: #a8c79e;
+  --ok-soft: #2b3928;
+  --warn: #d8bc80;
+  --warn-soft: #393325;
+  --viewport-bg: #0f1310;
+  --cover-bg: #242c24;
+  --cover-ink: #c4d0b9;
+  --cover-quiet: #a3b09a;
+  --cover-line: #596653;
+}

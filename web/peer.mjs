@@ -110,6 +110,7 @@ export class LocalPeer {
     } catch (error) {
       if (!this.running) return;
       if (error.status === 401) {
+        this.handlers.onUnauthorized?.();
         this.handlers.onError?.(error.message);
         await this.stop();
         return;
@@ -119,7 +120,7 @@ export class LocalPeer {
         this.replace(null);
       }
       this.handlers.onNetwork?.(false);
-      this.handlers.onError?.(error.message);
+      this.handlers.onError?.(error.status ? error.message : 'Mất kết nối máy chủ. Đang thử lại.');
     }
     if (this.running) this.timer = setTimeout(() => void this.poll(), interval);
   }

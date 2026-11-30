@@ -99,12 +99,14 @@ function status(state) {
   }
   $('cover').hidden = state === 'live' || state === 'paused';
   workspace?.classList.toggle('is-idle', state === 'idle');
+  workspace?.classList.toggle('is-session', state !== 'idle' && !config?.localFiles);
   if (fileURL) $('analyze-audio').disabled = state !== 'live' || !remote?.getAudioTracks().length;
   $('file-pause').hidden = !fileURL;
   setBtnText($('file-pause'), state === 'paused' ? 'Phát tiếp' : 'Tạm dừng');
   if (state !== 'live') $('pose-overlay').hidden = true;
-  $('pose').disabled = role !== 'watch' || state !== 'live';
-  $('inspect-ai').disabled = $('pose').disabled;
+  const freshWatch = role === 'watch' && state === 'live';
+  $('pose').disabled = hubSync ? !hubSync.online : !freshWatch;
+  $('inspect-ai').disabled = !freshWatch;
   renderInspectionHud();
   $('mark-observation').disabled = !fileURL || !['live', 'paused'].includes(state);
   if (config?.localFiles) {
@@ -119,7 +121,7 @@ function status(state) {
     $('cover').classList.remove('clickable');
     if (role === 'source' && state === 'idle') {
       $('cover-title').textContent = 'Sẵn sàng phát camera';
-      $('cover-text').textContent = 'Nhập khóa phát rồi bấm Bắt đầu phát.';
+      $('cover-text').textContent = '';
     }
   }
   $('quality').hidden = state !== 'live' || quality !== false;
@@ -241,6 +243,11 @@ function addEvent(kind, score = null, position = fileURL ? video.currentTime : n
   return row;
 }
 
+const detectionKinds = new Set(['motion', 'dim', 'cry', 'crySustained', 'faceLost', 'faceRecovered']);
+
+const groupable = new Set(['motion', 'dim', 'cry', 'faceLost', 'faceRecovered']);
+let renderedEvents = new Set(journal.rows.map(row => row.id));
+
 function renderEvents() {
   const type = $('filter').value;
   const date = $('day').value;
@@ -257,18 +264,36 @@ function renderEvents() {
     countEl.textContent = String(rows.length);
     countEl.hidden = journal.rows.length === 0;
   }
-  $('empty').hidden = Boolean(rows.length);
+  $('journal-empty').hidden = Boolean(rows.length);
   $('empty').textContent = journal.rows.length ? 'Không có sự kiện theo bộ lọc.' : 'Chưa có sự kiện.';
   $('clear').hidden = !journal.rows.length;
   const showScores = Boolean($('show-scores')?.checked);
-  const items = rows.map(row => {
+  const groups = [];
+  for (const row of rows) {
+    const last = groups.at(-1);
+    const head = last?.[last.length - 1];
+    if (head && last.length < 20 && groupable.has(row.kind) && head.kind === row.kind && head.feedback === row.feedback
+      && head.source === row.source && !Number.isFinite(head.position) && !Number.isFinite(row.position)
+      && head.at - row.at <= 120_000) last.push(row);
+    else groups.push([row]);
+  }
+  const items = groups.map(group => {
+    const row = group[0];
     const item = document.createElement('li');
     item.className = 'event';
+    if (!renderedEvents.has(row.id)) item.classList.add('is-new');
     if (eventTones[row.kind]) item.dataset.tone = eventTones[row.kind];
     const heading = document.createElement('b');
     heading.textContent = eventNames[row.kind];
+    if (group.length > 1) {
+      const count = document.createElement('span');
+      count.className = 'event-repeat';
+      count.textContent = '×' + group.length;
+      heading.append(' ', count);
+    }
     const detail = document.createElement('small');
-    detail.textContent = (Object.hasOwn(observerLabels, row.kind) ? 'Bạn đánh dấu · ' : '') + formatEventTime(row.at)
+    detail.textContent = (Object.hasOwn(observerLabels, row.kind) ? 'Bạn đánh dấu · ' : '')
+      + (group.length > 1 ? formatEventTime(group.at(-1).at) + ' – ' : '') + formatEventTime(row.at)
       + (Number.isFinite(row.position) ? ' · Video ' + formatPosition(row.position) : '')
       + (row.source && Object.hasOwn(crySourceNames, row.source) ? ' · ' + crySourceNames[row.source] : '')
       + (showScores && Number.isFinite(row.score) ? ' · Điểm ' + row.score.toFixed(2) : '');
@@ -292,7 +317,7 @@ function renderEvents() {
         item.append(note);
       }
     }
-    if (!Object.hasOwn(observerLabels, row.kind)) {
+    if (detectionKinds.has(row.kind)) {
       const bar = document.createElement('div');
       bar.className = 'feedback-row';
       bar.setAttribute('role', 'group');
@@ -305,8 +330,11 @@ function renderEvents() {
         chip.setAttribute('aria-pressed', String(row.feedback === key));
         chip.addEventListener('click', () => {
           const nextFeedback = row.feedback === key ? null : key;
-          journal.mark(row.id, nextFeedback);
-          publishHubEvent(row);
+          for (const entry of group) {
+            journal.mark(entry.id, nextFeedback);
+            if (entry.hub && hubSync) hubRequest('feedback', { id: entry.id, feedback: nextFeedback });
+            publishHubEvent(entry);
+          }
           renderEvents();
         });
         bar.append(chip);
@@ -315,6 +343,7 @@ function renderEvents() {
     }
     return item;
   });
+  renderedEvents = new Set(rows.map(row => row.id));
   $('events').replaceChildren(...items);
 }
 
@@ -410,8 +439,87 @@ function renderStatus() {
   status(state);
 }
 
-function createPeer(key) {
+const keySlot = () => 'kobi-key-' + role;
+function storedKey() {
+  try { return sessionStorage.getItem(keySlot()) ?? ''; } catch { return ''; }
+}
+function rememberKey(key) {
+  try { key ? sessionStorage.setItem(keySlot(), key) : sessionStorage.removeItem(keySlot()); } catch {}
+}
+
+async function hubOnline(key) {
+  if (role !== 'watch' || !key || config?.localViewer) return false;
+  try {
+    const response = await fetch('/api/hub/sync', { headers: { Authorization: `Bearer ${key}` },
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3_000) });
+    return response.ok && (await response.json()).hubOnline === true;
+  } catch { return false; }
+}
+
+const hubKinds = new Set(['cry', 'crySustained', 'faceLost', 'faceRecovered']);
+let hubSync = null;
+
+function hubRequest(path, body) {
+  if (!hubSync) return;
+  void fetch('/api/hub/' + path, {
+    method: 'POST', cache: 'no-store', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hubSync.key}` },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+function applyHub(sync, snapshot) {
+  const state = snapshot.state;
+  sync.online = snapshot.hubOnline;
+  $('analyze-audio').setAttribute('aria-pressed', String(Boolean(state?.aiAudioOn)));
+  $('pose').setAttribute('aria-pressed', String(Boolean(state?.aiPoseOn)));
+  $('analyze-audio').disabled = $('pose').disabled = !snapshot.hubOnline;
+  for (const entry of [...(snapshot.events ?? [])].reverse()) {
+    if (!hubKinds.has(entry.kind)) continue;
+    const seenKind = sync.seen.get(entry.id);
+    if (seenKind === entry.kind && !journal.rows.some(row => row.id === entry.id)) continue;
+    const row = journal.adopt(entry);
+    sync.seen.set(entry.id, entry.kind);
+    if (row && seenKind !== entry.kind && !sync.first && row.kind === 'crySustained' && $('cry-alert').checked) {
+      announce(eventNames.crySustained + (row.source ? ' · ' + crySourceNames[row.source] : ''), { chime: true });
+    }
+  }
+  sync.first = false;
+  renderEvents();
+}
+
+function startHubSync(key) {
+  stopHubSync();
+  const sync = { key, first: true, online: false, timer: 0, seen: new Map() };
+  hubSync = sync;
+  $('inspect-ai').hidden = true;
+  const tick = async () => {
+    try {
+      const response = await fetch('/api/hub/sync', { headers: { Authorization: `Bearer ${key}` },
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3_000) });
+      if (response.ok) {
+        const snapshot = await response.json();
+        if (hubSync === sync) applyHub(sync, snapshot);
+      }
+    } catch {}
+    if (hubSync === sync) sync.timer = setTimeout(tick, 2_000);
+  };
+  void tick();
+}
+
+function stopHubSync() {
+  if (!hubSync) return;
+  clearTimeout(hubSync.timer);
+  hubSync = null;
+  $('inspect-ai').hidden = !(config.pose || config.face || config.headPose);
+  $('analyze-audio').setAttribute('aria-pressed', 'false');
+  $('pose').setAttribute('aria-pressed', 'false');
+}
+
+function createPeer(key, prefix) {
   return new LocalPeer(role, key, {
+    prefix,
+    onUnauthorized: () => rememberKey(''),
     onNetwork(ok) {
       if (role === 'watch') networkOK = ok;
       if (ok && messageOwner === 'signal') message();
@@ -430,17 +538,17 @@ function createPeer(key) {
       remote ??= new MediaStream();
       remote.addTrack(track);
       if (track.kind === 'video') {
-        if (!pose) startPose();
+        if (!hubSync && !pose) startPose();
         if (!remote.getAudioTracks().length) $('audio-state').textContent = 'Chưa có luồng âm thanh';
         showStream(remote, epoch);
         scheduleRelay();
       }
       if (track.kind === 'audio') {
         $('mute').disabled = false;
-        $('analyze-audio').disabled = false;
+        $('analyze-audio').disabled = hubSync ? !hubSync.online : false;
         scheduleRelay();
         const syncAudio = () => {
-          if (connection !== epoch) return;
+          if (connection !== epoch || hubSync) return;
           if (track.muted || track.readyState === 'ended') {
             stopAnalysis();
             $('audio-state').textContent = 'Luồng âm thanh gián đoạn';
@@ -454,8 +562,10 @@ function createPeer(key) {
       track.addEventListener('ended', () => {
         if (connection === epoch && track.kind === 'audio') {
           $('mute').disabled = true;
-          $('analyze-audio').disabled = true;
-          stopAnalysis();
+          if (!hubSync) {
+            $('analyze-audio').disabled = true;
+            stopAnalysis();
+          }
         }
       });
     },
@@ -516,7 +626,7 @@ async function openSession(event) {
     return message('Cần trình duyệt có hỗ trợ theo dõi khung video.');
   }
   const token = ++generation;
-  const key = $('key').value.trim();
+  const key = $('key').value.trim() || storedKey();
   $('key').value = '';
   $('connect').disabled = true;
   message();
@@ -528,7 +638,10 @@ async function openSession(event) {
       if (generation !== token) { stream.getTracks().forEach(track => track.stop()); return; }
       source = stream;
     }
-    peer = createPeer(key);
+    const prefix = await hubOnline(key) ? '/api/relay/' : '/api/';
+    if (generation !== token) return;
+    peer = createPeer(key, prefix);
+    if (prefix === '/api/relay/') startHubSync(key);
     if (role === 'source') {
       monitor.replace('preview');
       showStream(source, 'preview');
@@ -536,17 +649,38 @@ async function openSession(event) {
     renderStatus();
     await peer.start(source);
     if (generation !== token) return;
+    if (key) rememberKey(key);
+    if (role === 'source') try { sessionStorage.setItem('kobi-mic', $('microphone').checked ? '1' : '0'); } catch {}
     $('disconnect').disabled = false;
     if (source) watchSourceCamera(source, token);
+    void holdScreen();
   } catch (error) {
     if (generation !== token) return;
     await closeSession();
+    if (error.status === 401) rememberKey('');
     message(error.name === 'NotAllowedError' ? 'Thiết bị chưa cho phép dùng camera hoặc mic.' : error.message);
+  }
+}
+
+let screenLock = null;
+let screenPending = false;
+async function holdScreen() {
+  if (role !== 'source' || !peer || document.hidden || screenLock || screenPending || !navigator.wakeLock) return;
+  const owner = generation;
+  screenPending = true;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (owner !== generation || !peer) return void lock.release().catch(() => {});
+    screenLock = lock;
+    lock.addEventListener('release', () => { if (screenLock === lock) screenLock = null; });
+  } catch {} finally {
+    screenPending = false;
   }
 }
 
 async function closeSession(keepStats = false) {
   const closing = ++generation;
+  screenLock?.release().catch(() => {});
   const previousPeer = peer;
   const previousFile = fileURL;
   const previousRtspPlayer = rtspPlayer;
@@ -558,6 +692,7 @@ async function closeSession(keepStats = false) {
   resumeRtsp = null;
   peer = null;
   stopRelay();
+  stopHubSync();
   if (wasRtsp) void fetch('/api/rtsp/stop', { method: 'POST', keepalive: true }).catch(() => {});
   if (config?.localViewer) hubPost('clear', {});
   if (capturing?.state === 'recording') capturing.stop();
@@ -639,6 +774,7 @@ function beginRecord() {
     const recorder = new MediaRecorder(videoOnly, { videoBitsPerSecond: 1_200_000 });
     capturing = recorder;
     const timer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 8_000);
+    let tick = 0;
     recorder.ondataavailable = ({ data }) => {
       total += data.size;
       if (total <= 2_500_000 && data.size) chunks.push(data);
@@ -649,6 +785,7 @@ function beginRecord() {
     };
     recorder.onstop = () => {
       clearTimeout(timer);
+      clearInterval(tick);
       capturing = null;
       setBtnText($('record'), 'Ghi 8 giây');
       if (total > 2_500_000 || !chunks.length || generation !== recordingGeneration) return renderStatus();
@@ -663,7 +800,12 @@ function beginRecord() {
       renderStatus();
     };
     recorder.start(500);
-    setBtnText($('record'), 'Đang ghi…');
+    const startedAt = performance.now();
+    tick = setInterval(() => {
+      const left = Math.max(1, Math.ceil(8 - (performance.now() - startedAt) / 1000));
+      if (capturing === recorder) setBtnText($('record'), `Đang ghi · ${left} giây`);
+    }, 250);
+    setBtnText($('record'), 'Đang ghi · 8 giây');
     renderStatus();
   } catch {
     capturing = null;
@@ -830,10 +972,15 @@ function setInspection(enabled) {
   renderInspectionHud();
 }
 
-$('pose').addEventListener('click', () => {
+function togglePose() {
   if (!pose) return startPose();
   if (inspectAi) setInspection(false);
   stopPose();
+}
+
+$('pose').addEventListener('click', () => {
+  if (hubSync) return hubRequest('command', { action: 'togglePose' });
+  togglePose();
 });
 $('inspect-ai').addEventListener('click', () => {
   if (role === 'watch' && lastState === 'live' && !$('inspect-ai').hidden) setInspection(!inspectAi || !pose);
@@ -924,7 +1071,7 @@ async function openRtsp(event) {
           $('mute').disabled = !hasAudio;
           $('analyze-audio').disabled = !hasAudio;
           $('audio-state').textContent = hasAudio ? audioEngineLabel() : 'Không có luồng âm thanh';
-          if (hasAudio && config.cry && !analysis) void toggleAnalysis();
+          if (hasAudio && config.cry && liveAudioWanted && !analysis && !document.hidden) void toggleAnalysis();
         };
         bindRtspAudio();
         remote?.addEventListener?.('addtrack', () => { bindRtspAudio(); scheduleRelay(); });
@@ -1095,9 +1242,13 @@ $('mute').addEventListener('click', () => {
   void video.play().catch(() => {});
 });
 $('record').addEventListener('click', beginRecord);
-$('analyze-audio').addEventListener('click', () => {
-  if (peer) liveAudioWanted = !analysis;
+function toggleAudioAnalysis() {
+  if (peer || rtspActive) liveAudioWanted = !analysis;
   void toggleAnalysis();
+}
+$('analyze-audio').addEventListener('click', () => {
+  if (hubSync) return hubRequest('command', { action: 'toggleAudio' });
+  toggleAudioAnalysis();
 });
 $('fullscreen').addEventListener('click', async () => {
   try {
@@ -1194,6 +1345,7 @@ function endSelection(event) {
   motion.reset();
   viewport.classList.remove('selecting');
   setBtnText($('roi'), region ? 'Đổi vùng' : 'Chọn vùng');
+  if (region) { clearTimeout(toastTimer); $('toast').hidden = true; }
   $('roi').setAttribute('aria-pressed', 'false');
   $('clear-roi').hidden = !region;
   placeRegion();
@@ -1204,7 +1356,7 @@ function applyTheme(theme) {
   const dark = theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#0d131a' : '#f4f7fb');
+  if (meta) meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--paper').trim());
   $('theme-toggle').setAttribute('aria-pressed', String(dark));
   setBtnText($('theme-toggle'), dark ? 'Sáng' : 'Đêm');
   if ($('night-check')) $('night-check').checked = dark;
@@ -1245,8 +1397,8 @@ function renderPairDialog() {
   $('pair-qr').innerHTML = qrSvg(qrPayload);
   $('pair-url').textContent = `${pairingInfo.lanUrl}${path}`;
   $('pair-desc').textContent = isSource
-    ? 'Quét bằng App KoBi trên iPad/iPhone (không cần cài chứng chỉ) hoặc camera Android/iPad để phát hình và tiếng.'
-    : 'Quét bằng App KoBi hoặc Safari trên iPhone/iPad để xem camera ngay trong Wi-Fi nhà.';
+    ? 'Quét bằng app KoBi hoặc camera điện thoại.'
+    : 'Quét bằng app KoBi hoặc Safari.';
   const hasSetup = Boolean(pairingInfo.setupUrl);
   $('pair-cert-box').hidden = !hasSetup;
   if (hasSetup && !$('setup-qr').innerHTML) {
@@ -1283,6 +1435,8 @@ let pairedFromQR = false;
     $('key').value = qrKey;
     if (role === 'source') $('microphone').checked = true;
     pairedFromQR = true;
+  } else if (role === 'source' && storedKey()) {
+    try { $('microphone').checked = sessionStorage.getItem('kobi-mic') === '1'; } catch {}
   }
 }
 document.addEventListener('keydown', event => {
@@ -1300,8 +1454,10 @@ viewport.addEventListener('pointercancel', endSelection);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (fileURL) pauseFile();
-    else stopAnalysis();
-  } else if (peer && liveAudioWanted && !analysis && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
+    else if (!hubSync) stopAnalysis();
+  } else void holdScreen();
+  if (!document.hidden && !hubSync && (peer || rtspActive) && liveAudioWanted && !analysis
+      && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
   renderStatus();
 });
 window.addEventListener('pagehide', () => { void closeSession(); });
@@ -1318,10 +1474,10 @@ setInterval(async () => {
       if (cmd.action === 'feedback' && cmd.id) {
         journal.mark(cmd.id, cmd.feedback ?? null);
         renderEvents();
-      } else if (cmd.action === 'toggleAudio' && !$('analyze-audio').disabled && !$('analyze-audio').hidden) {
-        $('analyze-audio').click();
-      } else if (cmd.action === 'togglePose' && !$('pose').disabled && !$('pose').hidden) {
-        $('pose').click();
+      } else if (cmd.action === 'toggleAudio' && config.cry) {
+        toggleAudioAnalysis();
+      } else if (cmd.action === 'togglePose' && config.pose) {
+        togglePose();
       }
     }
   } catch { /* Hub command polling must never disrupt monitoring. */ }
@@ -1343,7 +1499,7 @@ setInterval(async () => {
 }, 1_000);
 if (role === 'source') {
   $('title').textContent = 'Nguồn camera';
-  $('subtitle').textContent = 'Chọn thiết bị phát hình và giữ trang này mở.';
+  $('page-description').textContent = 'Đặt thiết bị ở vị trí cố định và giữ trang này mở.';
   $('journal').hidden = true;
   $('settings-alerts').hidden = true;
   $('settings-advanced').hidden = true;
@@ -1368,7 +1524,7 @@ try {
   if (config.localFiles) {
     if (role === 'source') location.replace('/');
     $('title').textContent = 'Phân tích video';
-    $('subtitle').textContent = 'Xử lý hoàn toàn trong RAM trên máy này, không gửi hình ra ngoài.';
+    $('page-description').textContent = 'Xem lại, ghi mốc và giữ dữ liệu trên máy này.';
     $('connect-title').textContent = 'Video trên máy';
     $('connect-form').hidden = true;
     $('file-controls').hidden = false;
@@ -1377,7 +1533,7 @@ try {
     $('pose').hidden = !config.pose;
     document.querySelector('nav').hidden = true;
     $('local-note-text').textContent = 'Trên máy này';
-    $('connect-hint').textContent = 'Tệp chọn sẽ phát và phân tích ngay trong khung hình.';
+    $('connect-hint').textContent = 'Phát và phân tích ngay trên máy này.';
     $('disconnect').textContent = 'Dừng';
     $('camera-label').textContent = 'Video';
     status('idle');
@@ -1390,10 +1546,10 @@ try {
     }
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
     $('connect-hint').textContent = config.localViewer
-      ? (config.hasPairing ? 'Bấm Kết nối rồi bấm Ghép máy ở góc trên để quét QR trên Android / iPad / iPhone.' : 'Bấm Kết nối rồi mở nguồn camera trên điện thoại hoặc iPad.')
-      : pairedFromQR
-        ? (role === 'source' ? 'Đã nhận khóa từ mã QR · Bấm Bắt đầu phát.' : 'Đã nhận khóa từ mã QR · Bấm Kết nối.')
-        : role === 'source' ? 'Nhập khóa phát để bắt đầu gửi hình.' : 'Nhập khóa xem để kết nối với nguồn camera.';
+      ? (config.hasPairing ? 'Bấm Kết nối, rồi Ghép máy để quét QR.' : 'Bấm Kết nối, rồi mở nguồn camera.')
+      : pairedFromQR || storedKey()
+        ? 'Đã nhận khóa từ mã QR.'
+        : role === 'source' ? 'Nhập khóa phát.' : 'Nhập khóa xem.';
   }
 } catch {
   message('Không đọc được cấu hình máy chủ.');

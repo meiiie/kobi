@@ -11,6 +11,37 @@ import { Sessions } from '../lib/sessions.mjs';
 import { makeServer, makeSetupServer } from '../server.mjs';
 import { qrMatrix, qrSvg } from '../web/qr.mjs';
 
+test('the design room and production typography load under the same local asset policy', async t => {
+  const server = makeServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const room = await fetch(base + '/design');
+  assert.equal(room.status, 200);
+  assert.match(room.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.match(await room.text(), /\/style\.css/);
+  const styles = await (await fetch(base + '/style.css')).text();
+  for (const path of [...styles.matchAll(/@import url\('([^']+)'\)/g)].map(match => match[1])) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /text\/css/);
+  }
+  const fonts = await (await fetch(base + '/fonts/be-vietnam-pro.css')).text();
+  const fontPaths = [...fonts.matchAll(/url\('([^']+)'\)/g)].map(match => match[1]);
+  assert.equal(fontPaths.length, 6);
+  for (const path of fontPaths) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /font\/woff2/);
+    assert.ok((await response.arrayBuffer()).byteLength > 0);
+  }
+  for (const path of ['/design/catalog.css', '/design/catalog.mjs', '/fonts/BeVietnamPro-OFL.txt']) {
+    assert.equal((await fetch(base + path)).status, 200, path);
+  }
+  assert.equal((await fetch(base + '/design/research/references.md')).status, 404);
+});
+
 test('roles own one lease each, and an old call cannot replace a new call', () => {
   let currentTime = 1_000;
   const sessions = new Sessions({ clock: () => currentTime, leaseMs: 100 });
@@ -323,4 +354,14 @@ test('live head analysis requires the current watch call', async t => {
   assert.equal((await post('source', source, call)).status, 403);
   assert.equal((await post('watch', watch, randomUUID())).status, 409);
   assert.deepEqual(await (await post('watch', watch, call)).json(), { head: result });
+});
+
+test('hub ignores republished events it already evicted', () => {
+  const hub = new HubBridge();
+  hub.publishEvent({ id: 'old', at: 10, kind: 'motion' });
+  for (let i = 0; i < 60; i++) hub.publishEvent({ id: 'e' + i, at: 1000 + i, kind: 'motion' });
+  assert.equal(hub.publishEvent({ id: 'old', at: 10, kind: 'motion', feedback: null }), null);
+  const ids = hub.snapshot().events.map(e => e.id);
+  assert.equal(ids.length, 60);
+  assert.ok(ids.includes('e0') && !ids.includes('old'));
 });

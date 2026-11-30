@@ -80,7 +80,7 @@ def main():
                 ("beats-crying-2s.bin", "1b5903e3ce6157ea66ebe70769e3c08f453dce3a549ba05c153e7efec11cfc7e"),
             ]:
                 shutil.copy2(checked(args.beats_dir / name, digest), analysis / name)
-        for directory in ["web", "lib"]:
+        for directory in ["web", "lib", "design"]:
             shutil.copytree(ROOT / directory, stage / directory)
         shutil.copy2(ROOT / "server.mjs", stage)
         shutil.copy2(ROOT / "tools/windows/KoBi-Video.cmd", stage)
