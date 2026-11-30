@@ -228,6 +228,7 @@ export function makeServer({
   host = '127.0.0.1', tls = null, tokens = null, sessions = new Sessions(), relaySessions = new Sessions(), hub = new HubBridge(),
   classifier = null, pose = null, beats = null, face = null,
   localViewer = false, pairing = null,
+  rtspScript = fileURLToPath(new URL('./tools/rtsp_bridge.py', import.meta.url)),
 } = {}) {
   if ((host !== '127.0.0.1' || tokens) && (!tls || !tokens)) throw new Error('LAN cần HTTPS và khóa.');
   if (localViewer && (host !== '127.0.0.1' || tokens || tls)) throw new Error('Cửa sổ xem trên PC cần loopback.');
@@ -238,7 +239,23 @@ export function makeServer({
     ['pose', 'pose', pose, poseBytes, 'points'], ['face', 'face', face, faceBytes, 'boxes'],
   ];
   const fileWorkers = new Map(models.map(([file, , ...spec]) => ['/api/file-' + file, spec]));
+  const rtspWorkers = new Map(models.map(([file, , ...spec]) => ['/api/rtsp-' + file, spec]));
   const liveWorkers = new Map(models.map(([, live, ...spec]) => ['/api/' + live, spec]));
+  const rtspPython = [
+    process.env.BABY_RTSP_PY,
+    fileURLToPath(new URL('./.local/analysis-venv/Scripts/python.exe', import.meta.url)),
+    'D:\\DuAnTreEm\\.local\\analysis-venv\\Scripts\\python.exe',
+  ].find(p => p && existsSync(p)) || null;
+  const rtspAvailable = Boolean(localViewer && rtspPython && existsSync(rtspScript));
+  let rtsp = null;
+  const stopRtsp = () => {
+    if (!rtsp) return;
+    const old = rtsp;
+    rtsp = null;
+    for (const client of old.clients) { try { client.res.end(); } catch {} }
+    old.clients.clear();
+    try { old.child.kill(); } catch {}
+  };
   const server = (tls ? https.bind(null, tls) : http)(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -266,12 +283,145 @@ export function makeServer({
         reply(response, 200, {
           localFiles, localViewer,
           hasPairing: Boolean(localViewer && pairing),
+          rtsp: rtspAvailable,
           cry: Boolean(classifier), pose: Boolean(pose), beats: Boolean(beats), face: Boolean(face),
           beatsModel: isSslam ? 'sslam-int8' : beats ? 'beats' : null,
           cryConfirmThreshold: isSslam ? 0.10 : 0.24,
           cryConfirmExit: isSslam ? 0.05 : 0.12,
           videoVersion: 8,
         });
+        return;
+      }
+      if (url.pathname.startsWith('/api/rtsp/') || rtspWorkers.has(url.pathname)) {
+        if (!localViewer) throw new SessionError(403, 'Chỉ trạm PC cục bộ hỗ trợ Camera IP RTSP.');
+        if (rtspWorkers.has(url.pathname)) {
+          const [worker, bytes, field] = rtspWorkers.get(url.pathname);
+          if (!rtsp || !worker) throw new SessionError(404, 'Camera IP chưa hoạt động.');
+          if (request.method !== 'POST') throw new SessionError(405, 'Cần gửi dữ liệu bằng POST.');
+          if (origin !== `http://${authority}`) throw new SessionError(403, 'Yêu cầu cần đến từ KoBi trên PC.');
+          if (request.headers['content-type'] !== 'application/octet-stream') throw new SessionError(415, 'Định dạng đầu vào không hợp lệ.');
+          const input = await readPayload(request, bytes);
+          const result = await worker.score(input);
+          reply(response, 200, { [field]: result });
+          return;
+        }
+        if (url.pathname === '/api/rtsp/stream' && request.method === 'GET') {
+          if (!rtsp) { reply(response, 404, { error: 'Chưa kết nối Camera IP.' }); return; }
+          request.socket?.setTimeout(0);
+          response.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
+          const client = { res: response, synced: false };
+          if (rtsp.initSegment) {
+            response.write(rtsp.initSegment);
+            if (rtsp.latestFrag) {
+              response.write(rtsp.latestFrag);
+              client.synced = true;
+            }
+          }
+          rtsp.clients.add(client);
+          request.on('close', () => rtsp?.clients.delete(client));
+          return;
+        }
+        if (request.method !== 'POST') throw new SessionError(405, 'Phương thức không hợp lệ.');
+        if (origin !== `http://${authority}`) throw new SessionError(403, 'Yêu cầu cần đến từ KoBi trên PC.');
+        if (url.pathname === '/api/rtsp/stop') {
+          stopRtsp();
+          reply(response, 204);
+          return;
+        }
+        if (url.pathname === '/api/rtsp/start') {
+          if (!rtspAvailable) throw new SessionError(503, 'Chưa có Python PyAV để đọc RTSP.');
+          const body = await readBody(request);
+          const ip = String(body.ip ?? '').trim();
+          if (!isIPv4(ip) || !/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(ip)) {
+            throw new SessionError(400, 'Địa chỉ IP camera phải thuộc mạng LAN nội bộ.');
+          }
+          stopRtsp();
+          const child = spawn(rtspPython, [rtspScript], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+          const session = {
+            child, initBoxes: [], initSegment: null, pendingMoof: null, latestFrag: null,
+            buf: Buffer.alloc(0), clients: new Set(), ready: false,
+          };
+          rtsp = session;
+          const emitBox = (type, box) => {
+            if (!session.initSegment) {
+              if (type === 'ftyp' || type === 'moov') {
+                session.initBoxes.push(box);
+                if (type === 'moov') {
+                  session.initSegment = Buffer.concat(session.initBoxes);
+                  session.initBoxes = [];
+                  for (const c of session.clients) {
+                    if (!c.res.destroyed && !c.res.writableEnded) c.res.write(session.initSegment);
+                  }
+                }
+              }
+              return;
+            }
+            if (type === 'moof') {
+              session.pendingMoof = box;
+              return;
+            }
+            if (type === 'mdat' && session.pendingMoof) {
+              const frag = Buffer.concat([session.pendingMoof, box]);
+              session.pendingMoof = null;
+              session.latestFrag = frag;
+              for (const c of session.clients) {
+                if (c.res.destroyed || c.res.writableEnded) continue;
+                c.synced = true;
+                c.res.write(frag);
+              }
+              return;
+            }
+            for (const c of session.clients) {
+              if (c.synced && !c.res.destroyed && !c.res.writableEnded) c.res.write(box);
+            }
+          };
+          child.stdout.on('data', chunk => {
+            if (rtsp !== session) return;
+            session.buf = session.buf.length ? Buffer.concat([session.buf, chunk]) : chunk;
+            while (session.buf.length >= 8) {
+              const size = session.buf.readUInt32BE(0);
+              if (size < 8 || size > 16 * 1024 * 1024) { stopRtsp(); return; }
+              if (session.buf.length < size) break;
+              const box = session.buf.subarray(0, size);
+              const type = box.toString('ascii', 4, 8);
+              session.buf = session.buf.subarray(size);
+              emitBox(type, box);
+            }
+          });
+          child.on('exit', () => {
+            if (rtsp === session) stopRtsp();
+          });
+          const status = await new Promise((resolve, reject) => {
+            let buf = '';
+            const timer = setTimeout(() => { stopRtsp(); reject(new SessionError(504, 'Hết thời gian kết nối camera RTSP.')); }, 12_000);
+            const onErr = chunk => {
+              buf += chunk.toString('utf8');
+              const nl = buf.indexOf('\n');
+              if (nl < 0) return;
+              clearTimeout(timer);
+              child.stderr.off('data', onErr);
+              try { resolve(JSON.parse(buf.slice(0, nl))); }
+              catch { reject(new SessionError(502, 'Phản hồi RTSP không hợp lệ.')); }
+            };
+            child.stderr.on('data', onErr);
+            child.once('exit', code => {
+              clearTimeout(timer);
+              reject(new SessionError(502, `Không kết nối được camera RTSP (mã ${code}).`));
+            });
+            child.stdin.end(JSON.stringify({
+              ip, port: Number(body.port || 554), user: String(body.user ?? 'admin'),
+              password: String(body.password ?? ''), path: String(body.path ?? ''),
+            }) + '\n');
+          });
+          if (!status?.ready) {
+            stopRtsp();
+            throw new SessionError(401, status?.error || 'Không mở được luồng RTSP.');
+          }
+          session.ready = true;
+          reply(response, 200, status);
+          return;
+        }
+        reply(response, 404, { error: 'Không tìm thấy.' });
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/pairing') {
@@ -423,6 +573,8 @@ export function makeServer({
   if (!localViewer) {
     server.once('listening', () => { beats?.preload(); face?.preload(); pose?.preload?.(); });
     server.on('close', () => { classifier?.close(); pose?.close(); beats?.close(); face?.close(); });
+  } else {
+    server.on('close', stopRtsp);
   }
   return server;
 }

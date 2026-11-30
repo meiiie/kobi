@@ -125,6 +125,15 @@
             <label id="microphone-label" class="check" hidden><input id="microphone" type="checkbox">Phát kèm âm thanh</label>
             <button class="primary" id="connect" type="submit" disabled>Kết nối</button>
           </form>
+          <details id="rtsp-box" class="rtsp-box" hidden>
+            <summary>Camera IP (EZVIZ / RTSP)</summary>
+            <form id="rtsp-form">
+              <label>Địa chỉ IP camera<input id="rtsp-ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="192.168.1.18"></label>
+              <label>Tài khoản<input id="rtsp-user" type="text" value="admin" autocomplete="off" spellcheck="false"></label>
+              <label>Mã xác thực / Mật khẩu<input id="rtsp-pass" type="password" autocomplete="off" spellcheck="false" placeholder="6 chữ in hoa dưới đáy camera"></label>
+              <button class="primary" id="rtsp-connect" type="submit">Kết nối Camera IP</button>
+            </form>
+          </details>
           <p id="problem" role="alert" hidden></p>
         </section>
 

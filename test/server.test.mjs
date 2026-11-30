@@ -229,3 +229,39 @@ test('PC hub publishes AI state/events, relays media to companion watch, and rec
   const phoneJoin = relaySessions.join('watch', phoneId);
   assert.ok(phoneJoin.call);
 });
+
+test('RTSP camera bridge enforces PC loopback, same-origin and private LAN IPv4 only', async t => {
+  const plain = makeServer();
+  const viewer = makeServer({ localViewer: true });
+  t.after(() => plain.close());
+  t.after(() => viewer.close());
+  await new Promise(resolve => plain.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => viewer.listen(0, '127.0.0.1', resolve));
+  const pUrl = `http://127.0.0.1:${plain.address().port}`;
+  const vUrl = `http://127.0.0.1:${viewer.address().port}`;
+
+  // Non-localViewer server rejects all /api/rtsp/* routes
+  assert.equal((await fetch(pUrl + '/api/rtsp/stream')).status, 403);
+  assert.equal((await fetch(pUrl + '/api/rtsp/start', {
+    method: 'POST', headers: { Origin: pUrl, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ip: '192.168.1.18' }),
+  })).status, 403);
+
+  // PC loopback rejects public IPv4 and missing Origin, and returns 404 when RTSP is inactive
+  assert.equal((await fetch(vUrl + '/api/rtsp/stream')).status, 404);
+  assert.equal((await fetch(vUrl + '/api/rtsp-face', {
+    method: 'POST', headers: { Origin: vUrl, 'Content-Type': 'application/octet-stream' },
+    body: new Uint8Array(16),
+  })).status, 404);
+  assert.equal((await fetch(vUrl + '/api/rtsp/start', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ip: '192.168.1.18' }),
+  })).status, 403);
+  assert.equal((await fetch(vUrl + '/api/rtsp/start', {
+    method: 'POST', headers: { Origin: vUrl, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ip: '8.8.8.8' }),
+  })).status, 400);
+  assert.equal((await fetch(vUrl + '/api/rtsp/stop', {
+    method: 'POST', headers: { Origin: vUrl },
+  })).status, 204);
+});

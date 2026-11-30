@@ -363,7 +363,7 @@ button[aria-pressed="true"] {
 
 #file-controls { margin-top: 12px; }
 form { display: grid; gap: 10px; margin-top: 12px; }
-input[type="password"], input[type="date"], select {
+input[type="password"], input[type="text"], input[type="date"], select {
   background: var(--subtle);
   border: 1px solid var(--line);
   color: var(--ink);
@@ -372,7 +372,10 @@ input[type="password"], input[type="date"], select {
   min-width: 0;
   font-size: 13.5px;
 }
-input[type="password"] { display: block; width: 100%; margin-top: 5px; }
+input[type="password"], input[type="text"] { display: block; width: 100%; margin-top: 5px; }
+.rtsp-box { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.rtsp-box summary { cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--ink); }
+.rtsp-box label { font-size: 13px; color: var(--quiet); }
 input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
 .check { display: flex; gap: 9px; align-items: center; font-size: 13.5px; cursor: pointer; }
 

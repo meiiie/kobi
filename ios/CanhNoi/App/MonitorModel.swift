@@ -113,7 +113,7 @@ final class MonitorModel: ObservableObject {
             } catch {
                 guard runningID == id, !Task.isCancelled else { return }
                 stop()
-                self.error = error.localizedDescription
+                self.error = Self.friendlyError(error)
             }
         }
     }
@@ -202,6 +202,14 @@ final class MonitorModel: ObservableObject {
         case "unknown": return "Chưa rõ nguồn"
         default: return ""
         }
+    }
+
+    static func friendlyError(_ error: Error) -> String {
+        if let urlErr = error as? URLError,
+           [.notConnectedToInternet, .cannotConnectToHost, .timedOut, .networkConnectionLost].contains(urlErr.code) {
+            return "Không chạm được máy tính trong Wi-Fi nhà. Kiểm tra cùng Wi-Fi, tắt VPN và bật Cài đặt → Ứng dụng → KoBi → Mạng cục bộ."
+        }
+        return error.localizedDescription
     }
 
     func toggleAudio() {

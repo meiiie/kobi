@@ -55,6 +55,7 @@ let relayTimer;
 let hubCmdSeq = 0;
 let source;
 let fileURL;
+let rtspActive = false;
 let fileResult = '';
 let connection;
 let remote;
@@ -177,7 +178,7 @@ function publishHubEvent(row) {
 }
 
 function publishHubState() {
-  if (!config?.localViewer || !peer) return;
+  if (!config?.localViewer || (!peer && !rtspActive)) return;
   hubPost('state', {
     feedState: lastState ?? 'idle',
     audioEngine: audioEngineLabel(),
@@ -197,12 +198,12 @@ function stopRelay() {
 }
 
 function scheduleRelay() {
-  if (!config?.localViewer || !peer || !remote?.getVideoTracks().length) return;
+  if (!config?.localViewer || (!peer && !rtspActive) || !remote?.getVideoTracks().length) return;
   const targetStream = remote;
-  const targetEpoch = connection;
+  const targetEpoch = rtspActive ? 'rtsp' : connection;
   clearTimeout(relayTimer);
   relayTimer = setTimeout(() => {
-    if (!peer || remote !== targetStream || connection !== targetEpoch) return;
+    if ((!peer && !rtspActive) || remote !== targetStream || (rtspActive ? 'rtsp' : connection) !== targetEpoch) return;
     const old = relayPeer;
     relayPeer = null;
     if (old) void old.stop();
@@ -375,10 +376,10 @@ function showStream(stream, epoch) {
 }
 
 function renderStatus() {
-  if (!peer && !fileURL) return status('idle');
+  if (!peer && !fileURL && !rtspActive) return status('idle');
   if (fileURL && video.paused && video.readyState >= 2 && !video.ended) return status('paused');
   const { state, lost, restored } = monitor.read(performance.now(), {
-    waiting: !fileURL && !connection && role === 'watch',
+    waiting: !fileURL && !rtspActive && !connection && role === 'watch',
     interrupted: !networkOK || document.hidden,
   });
   if (role === 'watch' && lost) {
@@ -533,18 +534,21 @@ async function closeSession(keepStats = false) {
   const closing = ++generation;
   const previousPeer = peer;
   const previousFile = fileURL;
+  const wasRtsp = rtspActive;
   fileURL = null;
+  rtspActive = false;
   peer = null;
   stopRelay();
+  if (wasRtsp) void fetch('/api/rtsp/stop', { method: 'POST', keepalive: true }).catch(() => {});
   if (config?.localViewer) hubPost('clear', {});
   if (capturing?.state === 'recording') capturing.stop();
-  if (previousFile) {
+  if (previousFile || wasRtsp) {
     video.onended = video.onerror = null;
     remote?.getTracks().forEach(track => track.stop());
     video.pause();
     video.removeAttribute('src');
     video.load();
-    URL.revokeObjectURL(previousFile);
+    if (previousFile) URL.revokeObjectURL(previousFile);
     $('file').value = '';
   }
   source?.getTracks().forEach(track => track.stop());
@@ -664,10 +668,10 @@ function stopAnalysis() {
 async function toggleAnalysis() {
   if (analysis) return stopAnalysis();
   const track = remote?.getAudioTracks()[0];
-  if (!track || (!peer && !fileURL) || !config.cry) return;
+  if (!track || (!peer && !fileURL && !rtspActive) || !config.cry) return;
   let next;
   try {
-    next = new CryAudio(peer ?? fileScorer, track, {
+    next = new CryAudio(peer ?? (rtspActive ? rtspScorer : fileScorer), track, {
       score(score) {
         if (!Number.isFinite(score)) earlyCry = null;
         if (crying.sample(score) && !sustainedCry.active) {
@@ -731,7 +735,7 @@ function startPose() {
   pose = new VideoPose($('pose-overlay'), () => {
     stopPose();
     message('Bộ phân tích hình ảnh chưa sẵn sàng.');
-  }, (kind, seconds) => addEvent(kind, null, fileURL ? seconds : null), config.face, peer ?? fileScorer, obs => {
+  }, (kind, seconds) => addEvent(kind, null, fileURL ? seconds : null), config.face, peer ?? (rtspActive ? rtspScorer : fileScorer), obs => {
     crySource.observe({
       now: fileURL ? obs.seconds * 1000 : performance.now(),
       clear: quality === true && !poorSamples,
@@ -762,6 +766,77 @@ const fileScorer = {
     return reply.json();
   },
 };
+
+const rtspScorer = {
+  async score(pcm, signal) { return (await this.request('audio', pcm, signal))?.score ?? null; },
+  async confirm(pcm, signal) { return (await this.request('beats', pcm, signal))?.score ?? null; },
+  async request(kind, pcm, signal) {
+    const reply = await fetch('/api/rtsp-' + kind, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: pcm,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]), redirect: 'error',
+    });
+    if (reply.status === 429 || reply.status === 404) return null;
+    if (!reply.ok) throw new Error('Bộ phân tích chưa sẵn sàng.');
+    return reply.json();
+  },
+};
+
+async function openRtsp(event) {
+  event.preventDefault();
+  if (!config?.rtsp) return;
+  const ip = $('rtsp-ip').value.trim();
+  const user = $('rtsp-user').value.trim() || 'admin';
+  const password = $('rtsp-pass').value;
+  if (!ip) return message('Nhập địa chỉ IP camera (vd: 192.168.1.18).');
+  await closeSession();
+  const current = ++generation;
+  $('rtsp-connect').disabled = true;
+  $('connect').disabled = true;
+  message();
+  try {
+    const res = await fetch('/api/rtsp/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip, port: 554, user, password }),
+      redirect: 'error',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Không kết nối được Camera IP.');
+    if (generation !== current) return;
+    $('rtsp-pass').value = '';
+    try { localStorage.setItem('kobi-rtsp-ip', ip); localStorage.setItem('kobi-rtsp-user', user); } catch {}
+    rtspActive = true;
+    $('camera-label').textContent = `Camera IP · ${ip}`;
+    $('transport').textContent = `RTSP (${data.video}${data.audio ? ' · ' + data.audio : ''})`;
+    $('disconnect').disabled = false;
+    monitor.replace('rtsp-' + current);
+    video.src = `/api/rtsp/stream?t=${Date.now()}`;
+    video.onerror = () => { if (generation === current) void closeSession().then(() => message('Luồng Camera IP bị ngắt. Bấm Kết nối Camera IP để nối lại.')); };
+    await video.play();
+    if (generation !== current) return;
+    if (config.pose) startPose();
+    showStream(null, 'rtsp-' + current);
+    remote = video.captureStream?.();
+    const bindRtspAudio = () => {
+      if (generation !== current || !rtspActive) return;
+      const hasAudio = Boolean(remote?.getAudioTracks().length);
+      $('mute').disabled = !hasAudio;
+      $('analyze-audio').disabled = !hasAudio;
+      $('audio-state').textContent = hasAudio ? audioEngineLabel() : 'Không có luồng âm thanh';
+      if (hasAudio && config.cry && !analysis) void toggleAnalysis();
+    };
+    bindRtspAudio();
+    remote?.addEventListener?.('addtrack', () => { bindRtspAudio(); scheduleRelay(); });
+    scheduleRelay();
+    publishHubState();
+  } catch (err) {
+    if (generation !== current) return;
+    await closeSession();
+    message(err.message || 'Không kết nối được Camera IP.');
+  } finally {
+    $('rtsp-connect').disabled = false;
+    if (!rtspActive && !peer) $('connect').disabled = false;
+  }
+}
 
 async function openFile(file) {
   if (!file || !config?.localFiles) return;
@@ -848,6 +923,13 @@ $('export-marks').addEventListener('click', () => {
 for (const [kind, label] of Object.entries(eventNames)) $('filter').append(new Option(label, kind));
 $(role + '-nav').setAttribute('aria-current', 'page');
 $('connect-form').addEventListener('submit', openSession);
+$('rtsp-form').addEventListener('submit', openRtsp);
+try {
+  const savedIp = localStorage.getItem('kobi-rtsp-ip');
+  const savedUser = localStorage.getItem('kobi-rtsp-user');
+  if (savedIp) $('rtsp-ip').value = savedIp;
+  if (savedUser) $('rtsp-user').value = savedUser;
+} catch {}
 $('disconnect').addEventListener('click', () => { void closeSession(); });
 $('filter').addEventListener('change', renderEvents);
 $('day').addEventListener('change', renderEvents);
@@ -1077,7 +1159,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => { void closeSession(); });
 setInterval(renderStatus, 250);
 setInterval(async () => {
-  if (!config?.localViewer || !peer) return;
+  if (!config?.localViewer || (!peer && !rtspActive)) return;
   publishHubState();
   try {
     const r = await fetch(`/api/hub/commands?since=${hubCmdSeq}`, { cache: 'no-store' });
@@ -1155,6 +1237,7 @@ try {
       if (role === 'source') location.replace('/');
       document.querySelector('nav').hidden = true;
       $('pair-btn').hidden = !config.hasPairing;
+      $('rtsp-box').hidden = !config.rtsp;
     }
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
     $('connect-hint').textContent = config.localViewer
