@@ -32,15 +32,21 @@ test('ROI validation clamps minor overshoot and returns a reusable minimum-size 
 
 function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
   const draws = [];
+  const reads = [];
   function canvas() {
     const surface = {};
     const ctx = {
       canvas: surface,
       drawImage: (...args) => draws.push({ target: surface, args }),
       fillRect() {},
-      getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      getImageData: (_x, _y, w, h) => {
+        reads.push(w);
+        return { data: new Uint8ClampedArray(w * h * 4) };
+      },
       translate() {},
       strokeRect() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {},
+      measureText: text => ({ width: text.length * 6 }),
     };
     surface.getContext = () => ctx;
     return surface;
@@ -62,7 +68,7 @@ function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
     video.currentTime = seconds;
     return tracker.sample(video, crop);
   };
-  return { video, tracker, sample, draws, requests };
+  return { video, tracker, sample, draws, reads, requests };
 }
 
 for (const [name, width, crop, expected] of [
@@ -101,4 +107,40 @@ test('pose-only inference still letterboxes the crop directly from the video', a
   assert.equal(draws[0].target.width, 192);
   assert.deepEqual(draws[0].args, [video, 576, 324, 1152, 648, 0, 42, 192, 108]);
   assert.deepEqual(requests, [['pose', 192 * 192 * 3]]);
+});
+
+test('inspection shares YuNet RGB and leaves observations running while head analysis is busy', async t => {
+  const { tracker, sample, reads } = poseFixture(t);
+  const head = Promise.withResolvers();
+  const inputs = {};
+  const stats = [], observations = [];
+  const boxes = [[.2, .3, .3, .4, .9], [.5, .4, .6, .6, .95]];
+  tracker.useHeadPose = true;
+  tracker.onTelemetry = value => stats.push(value);
+  tracker.onObservation = value => observations.push(value);
+  tracker.scorer.request = (kind, rgb) => {
+    inputs[kind] = rgb;
+    if (kind === 'head') return head.promise;
+    if (kind === 'face') return { boxes };
+    return { points: Array.from({ length: 17 }, () => [.5, .5, .9]) };
+  };
+
+  await sample(0);
+  assert.equal(inputs.head, undefined);
+  tracker.setInspect(true);
+  await sample(.34);
+  assert.equal(inputs.head, inputs.face);
+  assert.deepEqual(reads, [192, 640, 192, 640]);
+  assert.equal(stats.at(-1).faceCount, 2);
+  assert.equal(stats.at(-1).poseJoints, 17);
+  assert.equal(stats.at(-1).headMs, null);
+  assert.deepEqual(observations.at(-1), { faces: 2, torso: null, faceVisible: false, seconds: .34 });
+  head.resolve(null);
+  await head.promise;
+  await sample(.68);
+  assert.equal(observations.length, 3);
+  assert.equal(stats.at(-1).faceCount, 2);
+  tracker.setInspect(false);
+  assert.equal(stats.at(-1), null);
+  assert.equal(tracker.overlay.hidden, true);
 });
