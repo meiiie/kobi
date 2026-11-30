@@ -15,27 +15,47 @@ def decode_cos_sin(values):
     return np.degrees(np.arctan2(pairs[:, 1], pairs[:, 0]))
 
 
-def extract_wholebody_detections(raw):
-    def boxes_for_class(label, limit):
+def unrotate_box(box, k):
+    x1, y1, x2, y2, score = box
+    if k == 1:
+        return [1.0 - y2, x1, 1.0 - y1, x2, score]
+    if k == 2:
+        return [1.0 - x2, 1.0 - y2, 1.0 - x1, 1.0 - y1, score]
+    if k == 3:
+        return [y1, 1.0 - x2, y2, 1.0 - x1, score]
+    return [x1, y1, x2, y2, score]
+
+
+def nms_boxes(boxes, limit, iou_threshold=.45):
+    if not boxes:
+        return []
+    arr = np.asarray(boxes, dtype=np.float32)
+    coords = arr[:, :4]
+    scores = arr[:, 4]
+    areas = np.prod(np.maximum(0.0, coords[:, 2:] - coords[:, :2]), axis=1)
+    order = np.argsort(-scores, kind='stable')
+    selected = []
+    while order.size and len(selected) < limit:
+        first, rest = order[0], order[1:]
+        selected.append(arr[first].tolist())
+        overlap = np.minimum(coords[first, 2:], coords[rest, 2:]) - np.maximum(coords[first, :2], coords[rest, :2])
+        intersection = np.prod(np.maximum(0.0, overlap), axis=1)
+        order = rest[intersection <= iou_threshold * (areas[first] + areas[rest] - intersection)]
+    return selected
+
+
+def extract_wholebody_detections(raw, body_min=.28, head_min=.25, face_min=.35):
+    def boxes_for_class(label, limit, threshold):
         scores = raw[:, 4 + label]
-        keep = scores >= .35
+        keep = scores >= threshold
         centers = raw[keep, :2] / FRAME_SIZE
         half = raw[keep, 2:4] / (2 * FRAME_SIZE)
         boxes = np.clip(np.column_stack((centers - half, centers + half)), 0, 1)
-        areas = np.prod(boxes[:, 2:] - boxes[:, :2], axis=1)
         valid = ((boxes[:, 2:] - boxes[:, :2]) > 0).all(axis=1)
-        boxes, areas, scores = boxes[valid], areas[valid], scores[keep][valid]
-        order = np.argsort(-scores, kind='stable')
-        selected = []
-        while order.size and len(selected) < limit:
-            first, rest = order[0], order[1:]
-            selected.append([*boxes[first].tolist(), float(scores[first])])
-            overlap = np.minimum(boxes[first, 2:], boxes[rest, 2:]) - np.maximum(boxes[first, :2], boxes[rest, :2])
-            intersection = np.prod(np.maximum(0, overlap), axis=1)
-            order = rest[intersection <= .45 * (areas[first] + areas[rest] - intersection)]
-        return selected
+        boxes, scores = boxes[valid], scores[keep][valid]
+        return nms_boxes([[*b.tolist(), float(s)] for b, s in zip(boxes, scores)], limit)
 
-    return boxes_for_class(0, 8), boxes_for_class(7, 6), boxes_for_class(16, 8)
+    return boxes_for_class(0, 8, body_min), boxes_for_class(7, 6, head_min), boxes_for_class(16, 8, face_min)
 
 
 def crop_head_64(rgb, box):
@@ -73,10 +93,31 @@ class HeadPoseModel:
         return {'box': box, 'yaw': round(float(yaw), 1), 'pitch': round(float(pitch), 1),
                 'roll': round(float(roll), 1), 'kappa': [round(float(k), 2) for k in kappa]}
 
+    def _detect_view(self, rgb, k=0):
+        view = rgb if k == 0 else np.rot90(rgb, k)
+        frame = np.ascontiguousarray(view.transpose(2, 0, 1)[None], dtype=np.float32) / 255
+        bodies, head_boxes, faces = extract_wholebody_detections(self.yolo(frame)[0][0].T)
+        if k == 0:
+            return bodies, head_boxes, faces
+        return (
+            [unrotate_box(b, k) for b in bodies],
+            [unrotate_box(b, k) for b in head_boxes],
+            [unrotate_box(b, k) for b in faces],
+        )
+
     def score(self, rgb):
         started = perf_counter()
-        frame = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None], dtype=np.float32) / 255
-        bodies, head_boxes, faces = extract_wholebody_detections(self.yolo(frame)[0][0].T)
+        bodies, head_boxes, faces = self._detect_view(rgb, 0)
+        # Sleeping babies often lie horizontally (~90 deg); try 90 CCW and 90 CW when upright misses heads.
+        if not head_boxes:
+            for k in (1, 3):
+                rb, rh, rf = self._detect_view(rgb, k)
+                bodies.extend(rb)
+                head_boxes.extend(rh)
+                faces.extend(rf)
+            bodies = nms_boxes(bodies, 8)
+            head_boxes = nms_boxes(head_boxes, 6)
+            faces = nms_boxes(faces, 8)
         heads = [self.head_pose(rgb, box) for box in head_boxes]
         return {'bodies': bodies, 'heads': heads, 'faces': faces, 'ms': round((perf_counter() - started) * 1000, 1)}
 

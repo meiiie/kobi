@@ -169,9 +169,9 @@ export class VideoPose {
     else this.overlay.hidden = true;
   }
 
-  fresh({ video, seconds, epoch }) {
+  fresh({ video, seconds, epoch }, maxDelay = .5) {
     const delay = video.currentTime - seconds;
-    return epoch === this.epoch && !this.controller.signal.aborted && !document.hidden && !video.paused && delay >= 0 && delay < .5;
+    return epoch === this.epoch && !this.controller.signal.aborted && !document.hidden && !video.paused && delay >= 0 && delay < maxDelay;
   }
 
   async analyzeFaces(frame, signal) {
@@ -180,7 +180,7 @@ export class VideoPose {
     if (!this.useFaceDetector) drawVideoCrop(this.faceCtx.ctx, frame.video, frame.crop);
     const rgb = readRgb(this.faceCtx);
     const face = this.useFaceDetector ? request(this.scorer, 'face', rgb, signal) : null;
-    if (runHead) void this.analyzeHeads(frame, rgb, signal);
+    if (runHead) void this.analyzeHeads(frame, rgb.slice(), signal);
     return face;
   }
 
@@ -192,7 +192,7 @@ export class VideoPose {
     } catch { /* Inspection can continue while the head worker is unavailable. */ }
     if (this.headRequest !== pending) return;
     this.headRequest = null;
-    if (!this.fresh(frame)) return;
+    if (!this.fresh(frame, 1.5)) return;
     if (result?.value.head) {
       const { bodies, heads } = result.value.head;
       const { width, height, crop, seconds } = frame;
@@ -292,7 +292,7 @@ export class VideoPose {
     }
     if (this.inspect) {
       const age = video.currentTime - this.headFrame?.seconds;
-      const head = age >= 0 && age < .5 ? this.headFrame : null;
+      const head = age >= 0 && age < 1.5 ? this.headFrame : null;
       canvas.hidden = !this.drawInspection(ctx, frame, head, drawWidth, drawHeight);
     } else if (boxes?.length === 1) {
       const [x, y, u, v] = boxes[0];
