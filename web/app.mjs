@@ -232,6 +232,9 @@ function addEvent(kind, score = null, position = fileURL ? video.currentTime : n
 
 const detectionKinds = new Set(['motion', 'dim', 'cry', 'crySustained', 'faceLost', 'faceRecovered']);
 
+const groupable = new Set(['motion', 'dim', 'cry', 'faceLost', 'faceRecovered']);
+let renderedEvents = new Set(journal.rows.map(row => row.id));
+
 function renderEvents() {
   const type = $('filter').value;
   const date = $('day').value;
@@ -252,14 +255,32 @@ function renderEvents() {
   $('empty').textContent = journal.rows.length ? 'Không có sự kiện theo bộ lọc.' : 'Chưa có sự kiện.';
   $('clear').hidden = !journal.rows.length;
   const showScores = Boolean($('show-scores')?.checked);
-  const items = rows.map(row => {
+  const groups = [];
+  for (const row of rows) {
+    const last = groups.at(-1);
+    const head = last?.[last.length - 1];
+    if (head && last.length < 20 && groupable.has(row.kind) && head.kind === row.kind && head.feedback === row.feedback
+      && head.source === row.source && !Number.isFinite(head.position) && !Number.isFinite(row.position)
+      && head.at - row.at <= 120_000) last.push(row);
+    else groups.push([row]);
+  }
+  const items = groups.map(group => {
+    const row = group[0];
     const item = document.createElement('li');
     item.className = 'event';
+    if (!renderedEvents.has(row.id)) item.classList.add('is-new');
     if (eventTones[row.kind]) item.dataset.tone = eventTones[row.kind];
     const heading = document.createElement('b');
     heading.textContent = eventNames[row.kind];
+    if (group.length > 1) {
+      const count = document.createElement('span');
+      count.className = 'event-repeat';
+      count.textContent = '×' + group.length;
+      heading.append(' ', count);
+    }
     const detail = document.createElement('small');
-    detail.textContent = (Object.hasOwn(observerLabels, row.kind) ? 'Bạn đánh dấu · ' : '') + formatEventTime(row.at)
+    detail.textContent = (Object.hasOwn(observerLabels, row.kind) ? 'Bạn đánh dấu · ' : '')
+      + (group.length > 1 ? formatEventTime(group.at(-1).at) + ' – ' : '') + formatEventTime(row.at)
       + (Number.isFinite(row.position) ? ' · Video ' + formatPosition(row.position) : '')
       + (row.source && Object.hasOwn(crySourceNames, row.source) ? ' · ' + crySourceNames[row.source] : '')
       + (showScores && Number.isFinite(row.score) ? ' · Điểm ' + row.score.toFixed(2) : '');
@@ -296,9 +317,11 @@ function renderEvents() {
         chip.setAttribute('aria-pressed', String(row.feedback === key));
         chip.addEventListener('click', () => {
           const nextFeedback = row.feedback === key ? null : key;
-          journal.mark(row.id, nextFeedback);
-          if (row.hub && hubSync) hubRequest('feedback', { id: row.id, feedback: nextFeedback });
-          publishHubEvent(row);
+          for (const entry of group) {
+            journal.mark(entry.id, nextFeedback);
+            if (entry.hub && hubSync) hubRequest('feedback', { id: entry.id, feedback: nextFeedback });
+            publishHubEvent(entry);
+          }
           renderEvents();
         });
         bar.append(chip);
@@ -307,6 +330,7 @@ function renderEvents() {
     }
     return item;
   });
+  renderedEvents = new Set(rows.map(row => row.id));
   $('events').replaceChildren(...items);
 }
 
@@ -1078,6 +1102,7 @@ function endSelection() {
   motion.reset();
   viewport.classList.remove('selecting');
   setBtnText($('roi'), region ? 'Đổi vùng' : 'Chọn vùng');
+  if (region) { clearTimeout(toastTimer); $('toast').hidden = true; }
   $('roi').setAttribute('aria-pressed', 'false');
   $('clear-roi').hidden = !region;
   placeRegion();
