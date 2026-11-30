@@ -4,7 +4,30 @@ Sổ tay chất lượng trải nghiệm. Điểm 1–10 tính theo người dù
 
 Cách chấm: bắt đầu từ 10, trừ điểm cho mỗi lần người dùng phải đoán, phải đọc lại, bị chặn, hoặc thấy lời nhắn trái với thực tế. Không làm tròn lên cho đẹp số.
 
-## Điểm hiện tại (30/11/2026, sau PR #4–#9)
+## Thiết kế lại Quiet Instrument — PR #10 (30/11/2026)
+
+Đánh giá trên Chrome Linux đang chạy, bằng video test-pattern 24 giây và camera/mic synthetic; không có trẻ, không có mô hình AI. Đây là đánh giá nội bộ, **không phải chủ dự án đã chấp nhận thẩm mỹ mới**. Không cộng điểm vì số file thiết kế, font mới hay screenshot đẹp.
+
+| Bề mặt đã thử | Điểm tạm thời | Lý do vẫn bị trừ |
+|---|---|---|
+| Xem video trên PC | 7 | Trục camera/phiên rõ hơn, nhưng nhiều công cụ vẫn ngang hàng; metadata còn nhỏ, chưa thử trong phòng tối với phụ huynh. |
+| Bố cục mobile Chrome | 7 | Không tràn ngang ở 320/390 px; video → chọn tệp → mốc → nhật ký. Đây không phải kiểm tra Safari/iPad. |
+| Nhật ký | 7 | Danh sách phẳng, rỗng và không khớp lọc hiển thị đúng, mốc người xem xuất JSON đúng. Lọc còn ẩn sau nút, chưa thử nhật ký dài. |
+| Cài đặt | 6 | Native dialog giữ focus và đóng bằng Escape; vẫn là một biểu mẫu dài, chưa cải thiện phân nhóm theo tác vụ. |
+| Hướng dẫn | 6 | Mở/đóng và focus đúng; nội dung/bước cài chứng chỉ chưa đơn giản hơn. |
+| Chuyển động | 6 | Phản hồi nhẹ, màu trạng thái đổi nhịp chung, reduced motion tắt animation/transition. Chưa có chuyển cảnh theo luồng; chưa thử trên máy yếu. |
+
+Không gộp thành điểm toàn sản phẩm: các hàng này không cùng phạm vi với bảng cũ. **6,2/10 bên dưới chỉ là mốc lịch sử**, không phải điểm nghiệm thu của bản mới. Ghép QR, Wake Lock, chọn vùng, ghi 8 giây và suy luận AI không được cộng điểm trong đợt này.
+
+### Bằng chứng và giới hạn
+
+- `node --test`: 32/32, gồm route design/token/font theo CSP và asset allowlist.
+- `tools/browser-check.py` bằng Chrome được cài trên VM: phát đúng 1× đến EOF, dừng/tiếp tục, mốc người xem và JSON; hai vai trò HTTPS, từ chối khóa sai vai trò, camera/mic synthetic, mất nguồn và khôi phục. Không nạp mô hình; không đánh giá chất lượng AI.
+- Tự kiểm tra UI: 320/390/768/1024/1440/1920 px, dark/light và theme persistence, dialog/focus/Escape, reduced motion, rỗng/lọc, catalog `/design`. 720 px reflow là kiểm tra tương đương vùng CSS ở zoom 200%, không phải đo trình duyệt zoom trên thiết bị thật.
+- Devin Review phát hiện rail cố định không cuộn trên cửa sổ thấp. Đã tái hiện 1440×320, sửa rail cuộn dọc, thử lại Cài đặt và Hướng dẫn.
+- Chưa build Windows installer, chưa chạy Swift/Xcode (VM không có Swift), chưa thử Safari/iPad hoặc camera/mic vật lý. Không tuyên bố các nền tảng đó đã qua.
+
+## Mốc lịch sử (30/11/2026, sau PR #4–#9)
 
 | Bề mặt | Trước (#4–#7) | Sau (#8–#9) | Còn thiếu (lý do còn bị trừ điểm) |
 |---|---|---|---|

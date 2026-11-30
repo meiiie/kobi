@@ -251,7 +251,7 @@ function renderEvents() {
     countEl.textContent = String(rows.length);
     countEl.hidden = journal.rows.length === 0;
   }
-  $('empty').hidden = Boolean(rows.length);
+  $('journal-empty').hidden = Boolean(rows.length);
   $('empty').textContent = journal.rows.length ? 'Không có sự kiện theo bộ lọc.' : 'Chưa có sự kiện.';
   $('clear').hidden = !journal.rows.length;
   const showScores = Boolean($('show-scores')?.checked);
@@ -1113,7 +1113,7 @@ function applyTheme(theme) {
   const dark = theme === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#0d131a' : '#f4f7fb');
+  if (meta) meta.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--paper').trim());
   $('theme-toggle').setAttribute('aria-pressed', String(dark));
   setBtnText($('theme-toggle'), dark ? 'Sáng' : 'Đêm');
   if ($('night-check')) $('night-check').checked = dark;
@@ -1255,6 +1255,7 @@ setInterval(async () => {
 }, 1_000);
 if (role === 'source') {
   $('title').textContent = 'Nguồn camera';
+  $('page-description').textContent = 'Đặt thiết bị ở vị trí cố định và giữ trang này mở.';
   $('journal').hidden = true;
   $('settings-alerts').hidden = true;
   $('settings-advanced').hidden = true;
@@ -1278,6 +1279,7 @@ try {
   if (config.localFiles) {
     if (role === 'source') location.replace('/');
     $('title').textContent = 'Phân tích video';
+    $('page-description').textContent = 'Xem lại, ghi mốc và giữ dữ liệu trên máy này.';
     $('connect-title').textContent = 'Video trên máy';
     $('connect-form').hidden = true;
     $('file-controls').hidden = false;

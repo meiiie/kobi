@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f7fb">
+  <meta name="theme-color" content="#f6f5f1">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/app-icon-192.png">
   <link rel="apple-touch-icon" href="/app-icon-192.png">
@@ -12,6 +12,7 @@
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Đến nội dung chính</a>
   <header class="masthead">
     <div class="shell masthead-inner">
       <a class="wordmark" href="/">
@@ -19,9 +20,10 @@
         <span>KoBi<small>Neko Core</small></span>
       </a>
       <nav aria-label="Vai trò thiết bị">
-        <a id="watch-nav" href="/">Xem camera</a>
-        <a id="source-nav" href="/capture">Nguồn camera</a>
+        <a id="watch-nav" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Xem camera</a>
+        <a id="source-nav" href="/capture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4m-4 14h4"/></svg>Nguồn camera</a>
       </nav>
+      <p class="rail-caption">Một góc nhìn.<br>Ngay trong mạng nhà.</p>
       <div class="masthead-actions">
         <p class="local-note"><span aria-hidden="true"></span><span id="local-note-text">Mạng nội bộ</span></p>
         <button id="pair-btn" class="icon-btn" type="button" hidden title="Quét mã QR để nối điện thoại hoặc iPad">
@@ -45,10 +47,12 @@
     </div>
   </header>
 
-  <main class="shell">
+  <main id="main" class="shell main-shell">
+    <div class="workspace-kicker"><span>KHÔNG GIAN QUAN SÁT</span><span class="privacy-caption"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Xử lý cục bộ</span></div>
     <div class="page-title">
       <div class="title-copy">
         <h1 id="title">Xem camera</h1>
+        <p id="page-description">Hình ảnh và những mốc cần chú ý, ở cùng một nơi.</p>
       </div>
     </div>
 
@@ -66,7 +70,7 @@
           <video id="video" autoplay playsinline muted aria-label="Hình ảnh camera"></video>
           <canvas id="pose-overlay" aria-hidden="true" hidden></canvas>
           <div id="cover" class="cover">
-            <span class="cover-icon" aria-hidden="true"></span>
+            <svg class="cover-illustration" viewBox="0 0 160 112" fill="none" aria-hidden="true"><path class="illustration-guide" d="M10 28V10h18m104 0h18v18M10 84v18h18m104 0h18V84"/><rect x="45" y="25" width="70" height="60" rx="9"/><path d="M45 43h70"/><circle cx="55" cy="34" r="1"/><circle cx="62" cy="34" r="1"/><circle cx="80" cy="63" r="13"/><path class="illustration-play" d="m77 57 8 6-8 6V57Z"/></svg>
             <b id="cover-title">Chưa có hình ảnh</b>
             <span id="cover-text">Kết nối nguồn camera để bắt đầu.</span>
           </div>
@@ -113,6 +117,7 @@
 
       <aside class="side" aria-label="Điều khiển phiên và nhật ký">
         <section class="panel panel-connect" aria-labelledby="connect-title">
+          <p class="section-label">PHIÊN LÀM VIỆC</p>
           <h2 id="connect-title">Kết nối</h2>
           <p id="connect-hint">Đang chuẩn bị…</p>
           <div id="file-controls" hidden>
@@ -150,7 +155,7 @@
             <label class="filter"><span>Loại</span><select id="filter"><option value="">Tất cả</option></select></label>
             <label class="filter"><span>Ngày</span><input id="day" type="date"></label>
           </div>
-          <p id="empty" class="empty-note">Chưa có sự kiện.</p>
+          <div class="journal-empty" id="journal-empty"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M14 8h24v31H14a5 5 0 0 1 0-10h24M14 8a5 5 0 0 0-5 5v21"/><path d="M20 15h12m-12 6h8M14 34h24"/></svg><p id="empty" class="empty-note">Chưa có sự kiện.</p><p class="empty-detail">Các mốc trong phiên sẽ xuất hiện ở đây.</p></div>
           <ol id="events" aria-label="Sự kiện mới nhất"></ol>
           <div class="journal-foot">
             <button class="plain" id="clear" type="button" hidden>Xóa nhật ký</button>
@@ -168,6 +173,7 @@
         <dt>Âm thanh</dt><dd id="audio-state">Chưa có dữ liệu</dd>
       </dl>
     </details>
+    <footer class="workspace-foot"><span>KoBi <span aria-hidden="true">/</span> Neko Core</span><span>Hỗ trợ quan sát · Luôn cần người chăm sóc trực tiếp.</span></footer>
   </main>
 
   <dialog id="settings-dialog" class="sheet" aria-labelledby="settings-title">

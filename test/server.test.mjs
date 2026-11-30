@@ -10,6 +10,37 @@ import { Sessions } from '../lib/sessions.mjs';
 import { makeServer, makeSetupServer } from '../server.mjs';
 import { qrMatrix, qrSvg } from '../web/qr.mjs';
 
+test('the design room and production typography load under the same local asset policy', async t => {
+  const server = makeServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const room = await fetch(base + '/design');
+  assert.equal(room.status, 200);
+  assert.match(room.headers.get('content-security-policy'), /default-src 'self'/);
+  assert.match(await room.text(), /\/style\.css/);
+  const styles = await (await fetch(base + '/style.css')).text();
+  for (const path of [...styles.matchAll(/@import url\('([^']+)'\)/g)].map(match => match[1])) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /text\/css/);
+  }
+  const fonts = await (await fetch(base + '/fonts/be-vietnam-pro.css')).text();
+  const fontPaths = [...fonts.matchAll(/url\('([^']+)'\)/g)].map(match => match[1]);
+  assert.equal(fontPaths.length, 6);
+  for (const path of fontPaths) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /font\/woff2/);
+    assert.ok((await response.arrayBuffer()).byteLength > 0);
+  }
+  for (const path of ['/design/catalog.css', '/design/catalog.mjs', '/fonts/BeVietnamPro-OFL.txt']) {
+    assert.equal((await fetch(base + path)).status, 200, path);
+  }
+  assert.equal((await fetch(base + '/design/research/references.md')).status, 404);
+});
+
 test('roles own one lease each, and an old call cannot replace a new call', () => {
   let currentTime = 1_000;
   const sessions = new Sessions({ clock: () => currentTime, leaseMs: 100 });

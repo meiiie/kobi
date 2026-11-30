@@ -2,6 +2,8 @@
 
 **Neko Core** · KoBi xem camera, báo mất hình và lưu nhật ký ngay trên mạng nhà. Có app iPhone/iPad và bản web.
 
+[Phòng thiết kế KoBi](design/README.md) lưu nền tảng, layout, component và nghiên cứu thị giác. Khi chạy máy chủ, mở `/design` để thử thư viện component dùng cùng CSS với ứng dụng.
+
 Nếu dùng bộ Setup Windows, mở `KoBiSetup.exe` sau khi giải nén. [Cài lên iPhone từ Windows](docs/windows-install.md) hướng dẫn cả biểu tượng web trên màn hình chính và đường build, ký, cài IPA native.
 
 ## Phân tích video trên Windows

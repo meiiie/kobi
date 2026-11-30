@@ -1,0 +1,25 @@
+.catalog { max-width: 1160px; margin: auto; padding: 28px 48px; }
+.catalog-top { display: flex; align-items: center; gap: 24px; justify-content: space-between; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.catalog-top .wordmark { margin: 0 auto 0 0; }
+.catalog-top > span { font-size: 9px; letter-spacing: .12em; color: var(--quiet); }
+.catalog-intro { padding: 64px 0 48px; }
+.catalog-intro h1 { font-size: clamp(32px,5vw,56px); }
+.catalog-intro > p { margin-top: 12px; color: var(--quiet); }
+.catalog-section { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: 64px; padding: 36px 0; border-top: 1px solid var(--line); }
+.catalog-section > div:first-child > p:last-child { font-size: 12px; color: var(--quiet); margin-top: 12px; }
+.catalog-content { min-width: 0; display: grid; gap: 20px; align-content: start; }
+.catalog-note { font-size: 11px; color: var(--quiet); line-height: 1.8; }
+.swatches { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; }
+.swatch { padding: 22px 14px; min-height: 100px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.swatch span { display: block; font-size: 10px; opacity: .8; }
+.swatch-paper { background: var(--paper); }
+.swatch-card { background: var(--card); }
+.swatch-ink { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.swatch-accent { background: var(--accent); color: var(--paper); border-color: var(--accent); }
+.type-spec { padding-top: 22px; }
+.type-spec h1 { font-size: 28px; margin-bottom: 12px; }
+.type-spec small { display: block; margin-top: 12px; color: var(--quiet); font-size: 11px; }
+.state-samples, .button-samples { display: flex; flex-wrap: wrap; gap: 12px; }
+.button-samples .primary { width: auto; }
+.catalog a:not(.wordmark) { color: var(--accent); }
+@media(max-width:760px) { .catalog { padding: 20px; } .catalog-top { gap: 12px; flex-wrap: wrap; } .catalog-top > span { display: none; } .catalog-section { grid-template-columns: minmax(0,1fr); gap: 24px; } .catalog-intro { padding-block: 40px; } .swatches { grid-template-columns: 1fr 1fr; } }

@@ -13,6 +13,12 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/capture', ['index.html', 'text/html']],
   ['/style.css', ['style.css', 'text/css']],
+  ['/design/tokens.css', ['../design/foundations/tokens.css', 'text/css']],
+  ['/design', ['../design/components/index.html', 'text/html']],
+  ['/design/catalog.css', ['../design/components/catalog.css', 'text/css']],
+  ['/design/catalog.mjs', ['../design/components/catalog.mjs', 'text/javascript']],
+  ['/fonts/be-vietnam-pro.css', ['fonts/be-vietnam-pro.css', 'text/css']],
+  ['/fonts/BeVietnamPro-OFL.txt', ['fonts/BeVietnamPro-OFL.txt', 'text/plain']],
   ['/fonts/AlloVariable.woff2', ['fonts/AlloVariable.woff2', 'font/woff2']],
   ['/fonts/OFL.txt', ['fonts/OFL.txt', 'text/plain']],
   ['/app.mjs', ['app.mjs', 'text/javascript']],
@@ -27,6 +33,12 @@ const assets = new Map([
   ['/app-icon-192.png', ['app-icon-192.png', 'image/png']],
   ['/app-icon-512.png', ['app-icon-512.png', 'image/png']],
 ]);
+for (const subset of ['latin', 'vietnamese']) {
+  for (const weight of [400, 500, 600]) {
+    const name = `be-vietnam-pro-${subset}-${weight}-normal.woff2`;
+    assets.set(`/fonts/${name}`, [`fonts/${name}`, 'font/woff2']);
+  }
+}
 const identifier = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{43,86}$/;
 const isID = value => typeof value === 'string' && identifier.test(value);
