@@ -230,6 +230,8 @@ function addEvent(kind, score = null, position = fileURL ? video.currentTime : n
   return row;
 }
 
+const detectionKinds = new Set(['motion', 'dim', 'cry', 'crySustained', 'faceLost', 'faceRecovered']);
+
 function renderEvents() {
   const type = $('filter').value;
   const date = $('day').value;
@@ -281,7 +283,7 @@ function renderEvents() {
         item.append(note);
       }
     }
-    if (!Object.hasOwn(observerLabels, row.kind)) {
+    if (detectionKinds.has(row.kind)) {
       const bar = document.createElement('div');
       bar.className = 'feedback-row';
       bar.setAttribute('role', 'group');
@@ -614,6 +616,11 @@ function beginRecord() {
     const recorder = new MediaRecorder(videoOnly, { videoBitsPerSecond: 1_200_000 });
     capturing = recorder;
     const timer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 8_000);
+    const startedAt = performance.now();
+    const tick = setInterval(() => {
+      const left = Math.max(1, Math.ceil(8 - (performance.now() - startedAt) / 1000));
+      if (capturing === recorder) setBtnText($('record'), `Đang ghi · ${left} giây`);
+    }, 250);
     recorder.ondataavailable = ({ data }) => {
       total += data.size;
       if (total <= 2_500_000 && data.size) chunks.push(data);
@@ -624,6 +631,7 @@ function beginRecord() {
     };
     recorder.onstop = () => {
       clearTimeout(timer);
+      clearInterval(tick);
       capturing = null;
       setBtnText($('record'), 'Ghi 8 giây');
       if (total > 2_500_000 || !chunks.length || generation !== recordingGeneration) return renderStatus();
@@ -638,7 +646,7 @@ function beginRecord() {
       renderStatus();
     };
     recorder.start(500);
-    setBtnText($('record'), 'Đang ghi…');
+    setBtnText($('record'), 'Đang ghi · 8 giây');
     renderStatus();
   } catch {
     capturing = null;
