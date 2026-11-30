@@ -83,7 +83,8 @@ makeServer({tls, tokens}).listen(+e.BABY_TEST_PORT, '127.0.0.1');"""
                                 assert headers.startswith(b"HTTP/1.1 200")
                                 if b"Transfer-Encoding: chunked" in headers:
                                     body = body.split(b"\r\n")[1]
-                                assert json.loads(body) == {"localFiles": False, "cry": False, "pose": False}
+                                config = json.loads(body)
+                                assert all(config[k] is False for k in ("localFiles", "localViewer", "cry", "pose", "beats", "face"))
                     return
                 except (ConnectionRefusedError, TimeoutError):
                     if server.poll() is not None or attempt == 39:

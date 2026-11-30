@@ -98,11 +98,22 @@ function configuredClassifier(env, kind = 'cry') {
   const model = local('./runtime/analysis/' + name);
   const nativeBeats = local('./runtime/analysis/_internal/openvino/libs/kobi-beats.exe');
   if (kind === 'beats' && existsSync(nativeBeats)) {
+    const sslamBinHash = 'ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b';
     const sslamModel = local('./runtime/analysis/sslam-babycry-2s-int8.xml');
     if (existsSync(sslamModel)) {
       verifyWeight(sslamModel, 'bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766');
-      verifyWeight(sslamModel.replace(/\.xml$/, '.bin'), 'ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b');
+      verifyWeight(sslamModel.replace(/\.xml$/, '.bin'), sslamBinHash);
       return new ModelWorker(nativeBeats, sslamModel, { standalone: true, sslam: true });
+    }
+    const localSslam = local('./runtime/analysis/sslam-babycry-2s-local-int8.xml');
+    if (existsSync(localSslam)) {
+      const manifest = JSON.parse(readFileSync(localSslam.replace(/\.xml$/, '.json'), 'utf8'));
+      if (manifest.bin !== sslamBinHash || typeof manifest.xml !== 'string') {
+        throw new Error('Local SSLAM manifest không hợp lệ.');
+      }
+      verifyWeight(localSslam, manifest.xml);
+      verifyWeight(localSslam.replace(/\.xml$/, '.bin'), sslamBinHash);
+      return new ModelWorker(nativeBeats, localSslam, { standalone: true, sslam: true });
     }
     verifyWeight(model, '9a43a295f524d25b80b3671bbf343466e0385b090004f1df3df182fa58858408');
     verifyWeight(model.replace(/\.xml$/, '.bin'), '1b5903e3ce6157ea66ebe70769e3c08f453dce3a549ba05c153e7efec11cfc7e');
