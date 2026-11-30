@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([string]$Destination, [string]$NodeArchive, [string]$IpaDirectory, [string]$AnalysisDirectory)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if (-not $Destination) { $Destination = Join-Path $project '.local\releases' }
 $destinationPath = [IO.Path]::GetFullPath($Destination)
@@ -9,9 +10,11 @@ $nodeVersion = '24.22.3'
 $archiveHash = 'E612AF99F626AB415EA225AF6BCE5C971FEB448CB5CAE250BB1C3FA50C5F7D9F'
 $nodeHash = '86FC4785327DB5F5C7558DC6156C543B433C313E813A222E088086222AB4AFA6'
 $nodeFolder = "node-v$nodeVersion-win-x64"
-$work = [IO.Path]::GetFullPath((Join-Path $destinationPath ('.setup-build-' + [Guid]::NewGuid().ToString('N'))))
-if ([IO.Path]::GetDirectoryName($work) -ine $destinationPath) { throw 'Invalid staging location.' }
+$buildId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$work = [IO.Path]::GetFullPath((Join-Path $env:TEMP ('kb-' + $buildId)))
 $null = [IO.Directory]::CreateDirectory($work)
+$temporary = Join-Path $destinationPath ('.kobi-setup-' + $buildId + '.zip')
+$backup = Join-Path $destinationPath ('.kobi-setup-' + $buildId + '.prev.zip')
 try {
     if (-not $NodeArchive) {
         $NodeArchive = Join-Path $work "$nodeFolder.zip"
@@ -93,14 +96,16 @@ try {
     }
 
     $file = 'KoBi-Setup-Windows-x64.zip'
-    $temporary = Join-Path $work $file
     [IO.Compression.ZipFile]::CreateFromDirectory($stage, $temporary, 'Optimal', $true)
     $final = Join-Path $destinationPath $file
-    if ([IO.File]::Exists($final)) { [IO.File]::Replace($temporary, $final, (Join-Path $work 'previous.zip')) }
+    if ([IO.File]::Exists($final)) { [IO.File]::Replace($temporary, $final, $backup) }
     else { [IO.File]::Move($temporary, $final) }
     $hash = (Get-FileHash -LiteralPath $final -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText($final + '.sha256', "$hash  $file`n", [Text.Encoding]::ASCII)
     Write-Output $final
 } finally {
+    foreach ($tempPath in @($temporary, $backup)) {
+        if ([IO.File]::Exists($tempPath)) { Remove-Item -LiteralPath $tempPath -Force }
+    }
     if ([IO.Directory]::Exists($work)) { Remove-Item -LiteralPath $work -Recurse -Force }
 }

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import importlib.metadata as metadata
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -15,17 +16,21 @@ MOVENET_SHA = "cd7cc22fa946e5d146a7b98d496853e1923e22828d3972d579973f27f91bb105"
 
 
 def checked(path, digest):
-    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+    allowed = (digest,) if isinstance(digest, str) else tuple(digest)
+    if hashlib.sha256(path.read_bytes()).hexdigest() not in allowed:
         raise ValueError(f"Unexpected checksum: {path.name}")
     return path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ["worker", "native-beats", "node-archive", "yamnet", "movenet", "beats-dir", "face-dir", "out"]:
+    for name in ["worker", "native-beats", "node-archive", "yamnet", "movenet", "face-dir", "out"]:
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--beats-dir", type=Path, default=None)
     parser.add_argument("--sslam-dir", type=Path, default=None)
     args = parser.parse_args()
+    if not args.sslam_dir and not args.beats_dir:
+        parser.error("Provide --sslam-dir or --beats-dir.")
     args.out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.out) as temp:
         base = Path(temp)
@@ -52,11 +57,23 @@ def main():
         shutil.copy2(checked(args.face_dir / "yunet.onnx",
             "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"), analysis)
         if args.sslam_dir:
-            for name, digest in [
-                ("sslam-babycry-2s-int8.xml", "bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766"),
-                ("sslam-babycry-2s-int8.bin", "ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b"),
-            ]:
-                shutil.copy2(checked(args.sslam_dir / name, digest), analysis / name)
+            sslam_bin_sha = "ebac2824925d377f51abd0108a9f281df2ac81461ba9ec1f971eb0abdd22961b"
+            if (args.sslam_dir / "sslam-babycry-2s-int8.xml").is_file():
+                for name, digest in [
+                    ("sslam-babycry-2s-int8.xml", "bfa3dc9253e207ab502c6e0059d2e03628ea9aa97f8e4980c55ffc8eaf42c766"),
+                    ("sslam-babycry-2s-int8.bin", sslam_bin_sha),
+                ]:
+                    shutil.copy2(checked(args.sslam_dir / name, digest), analysis / name)
+            else:
+                local_xml = args.sslam_dir / "sslam-babycry-2s-local-int8.xml"
+                local_bin = args.sslam_dir / "sslam-babycry-2s-local-int8.bin"
+                local_manifest = args.sslam_dir / "sslam-babycry-2s-local-int8.json"
+                manifest = json.loads(local_manifest.read_text(encoding="utf-8"))
+                if manifest.get("bin") != sslam_bin_sha or not isinstance(manifest.get("xml"), str):
+                    raise ValueError("Invalid local SSLAM manifest")
+                shutil.copy2(checked(local_xml, manifest["xml"]), analysis / local_xml.name)
+                shutil.copy2(checked(local_bin, sslam_bin_sha), analysis / local_bin.name)
+                shutil.copy2(local_manifest, analysis / local_manifest.name)
         else:
             for name, digest in [
                 ("beats-crying-2s.xml", "9a43a295f524d25b80b3671bbf343466e0385b090004f1df3df182fa58858408"),
@@ -77,8 +94,10 @@ def main():
         shutil.copy2(checked(args.face_dir / "YUNET-LICENSE",
             "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958"), licenses)
         if args.sslam_dir:
-            shutil.copy2(checked(args.sslam_dir / "SSLAM-LICENSE.txt",
-                "22a4c551c8476a93b98567030820021e4f076f826661013040e547d7c4979c11"), licenses)
+            shutil.copy2(checked(args.sslam_dir / "SSLAM-LICENSE.txt", (
+                "22a4c551c8476a93b98567030820021e4f076f826661013040e547d7c4979c11",
+                "7a587ac9fbfe07693ad9245e0096a7f4aa717ef07e3e7e41c163caf2da9d6774",
+            )), licenses)
         else:
             shutil.copy2(checked(args.beats_dir / "BEATS-LICENSE.txt",
                 "904dc4d8749877f1dba1cda48200d2462dccbeb7c134d5e4ef6fa75e0198c8fe"), licenses)

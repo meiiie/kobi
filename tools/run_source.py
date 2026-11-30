@@ -38,10 +38,18 @@ SSLAM_CHECKPOINT = {
 }
 
 
+def log(message):
+    try:
+        print(message, flush=True)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+        print(message.encode(encoding, errors='replace').decode(encoding), flush=True)
+
+
 def fetch(path, url, expected):
     if path.is_file() and sha256(path) == expected:
         return
-    print(f'Tải {path.name}...', flush=True)
+    log(f'Tải {path.name}...')
     with TemporaryDirectory(dir=path.parent) as staging:
         downloaded = Path(staging) / path.name
         with urlopen(url, timeout=60) as response, downloaded.open('wb') as stream:
@@ -83,11 +91,14 @@ def prepare_sslam(directory):
         for suffix in ('.xml', '.bin', '.json'):
             int8.with_suffix(suffix).replace(output.with_suffix(suffix))
     verify_sslam(output)
-    print(f'SSLAM INT8 tự dựng: {output.relative_to(ROOT)}', flush=True)
+    log(f'SSLAM INT8 tự dựng: {output.relative_to(ROOT)}')
     return output
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
     directory = ROOT / '.local/source-models'
     directory.mkdir(parents=True, exist_ok=True)
     for name, (url, expected) in MODELS.items():
