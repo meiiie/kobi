@@ -59,8 +59,9 @@ def open_source(cfg: dict):
     opts = {
         "rtsp_transport": "tcp",
         "timeout": "5000000",
-        "fflags": "nobuffer",
+        "fflags": "nobuffer+discardcorrupt",
         "flags": "low_delay",
+        "max_delay": "500000",
         "analyzeduration": "1500000",
         "probesize": "1000000",
     }
@@ -95,6 +96,7 @@ def stream_camera(cfg: dict):
             format="mp4",
             options={
                 "movflags": "frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset",
+                "frag_duration": "250000",
                 "flush_packets": "1",
             },
         )
@@ -179,7 +181,11 @@ def stream_camera(cfg: dict):
                         for out_pkt in out_v.encode(frame):
                             out.mux(out_pkt)
             elif packet.stream == in_a and out_a is not None and started:
-                for frame in packet.decode():
+                try:
+                    frames = packet.decode()
+                except av.error.InvalidDataError:
+                    continue
+                for frame in frames:
                     for resampled in resampler.resample(frame):
                         resampled.pts = a_pts
                         a_pts += resampled.samples

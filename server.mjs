@@ -312,10 +312,8 @@ export function makeServer({
           const client = { res: response, synced: false };
           if (rtsp.initSegment) {
             response.write(rtsp.initSegment);
-            if (rtsp.latestFrag) {
-              response.write(rtsp.latestFrag);
-              client.synced = true;
-            }
+            for (const frag of rtsp.gopFrags) response.write(frag);
+            if (rtsp.gopFrags.length) client.synced = true;
           }
           rtsp.clients.add(client);
           request.on('close', () => rtsp?.clients.delete(client));
@@ -338,7 +336,7 @@ export function makeServer({
           stopRtsp();
           const child = spawn(rtspPython, [rtspScript], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
           const session = {
-            child, initBoxes: [], initSegment: null, pendingMoof: null, latestFrag: null,
+            child, initBoxes: [], initSegment: null, pendingMoof: null, gopFrags: [], gopBytes: 0,
             buf: Buffer.alloc(0), clients: new Set(), ready: false,
           };
           rtsp = session;
@@ -363,7 +361,12 @@ export function makeServer({
             if (type === 'mdat' && session.pendingMoof) {
               const frag = Buffer.concat([session.pendingMoof, box]);
               session.pendingMoof = null;
-              session.latestFrag = frag;
+              if (session.gopBytes + frag.length > 8 * 1024 * 1024) {
+                session.gopFrags = [];
+                session.gopBytes = 0;
+              }
+              session.gopFrags.push(frag);
+              session.gopBytes += frag.length;
               for (const c of session.clients) {
                 if (c.res.destroyed || c.res.writableEnded) continue;
                 c.synced = true;
