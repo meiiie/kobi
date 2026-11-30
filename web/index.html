@@ -49,7 +49,6 @@
     <div class="page-title">
       <div class="title-copy">
         <h1 id="title">Xem camera</h1>
-        <p id="subtitle">Theo dõi hình ảnh và tín hiệu ngay trong mạng nhà.</p>
       </div>
     </div>
 
@@ -179,17 +178,17 @@
     <div class="sheet-body">
       <div class="setting-group">
         <h3>Hiển thị</h3>
-        <label class="check setting-row"><input id="night-check" type="checkbox"><span><b>Chế độ ban đêm</b><small>Dịu mắt trong phòng tối, giữ màu trầm dễ nhìn.</small></span></label>
+        <label class="check setting-row"><input id="night-check" type="checkbox"><span><b>Chế độ ban đêm</b></span></label>
       </div>
       <div id="settings-alerts" class="setting-group">
         <h3>Thông báo khi đang xem</h3>
-        <label class="check setting-row"><input id="alerts" type="checkbox" checked><span><b>Báo mất hình</b><small>Hiện nhắc nhở ngay khi luồng hình bị gián đoạn.</small></span></label>
-        <label id="cry-alert-label" class="check setting-row" hidden><input id="cry-alert" type="checkbox" checked><span><b>Báo tiếng khóc lặp lại</b><small>Ưu tiên lọc nhiễu phòng sinh hoạt, kèm gợi ý nguồn trong hình.</small></span></label>
-        <label class="check setting-row"><input id="chime-alert" type="checkbox"><span><b>Âm báo nhẹ trên máy này</b><small>Phát hai nốt chuông êm khi mất hình hoặc có tiếng khóc lặp lại.</small></span></label>
+        <label class="check setting-row"><input id="alerts" type="checkbox" checked><span><b>Báo mất hình</b></span></label>
+        <label id="cry-alert-label" class="check setting-row" hidden><input id="cry-alert" type="checkbox" checked><span><b>Báo tiếng khóc lặp lại</b><small>Kèm gợi ý nguồn trong hình.</small></span></label>
+        <label class="check setting-row"><input id="chime-alert" type="checkbox"><span><b>Âm báo nhẹ trên máy này</b><small>Khi mất hình hoặc có tiếng khóc lặp lại.</small></span></label>
       </div>
       <div id="settings-advanced" class="setting-group">
         <h3>Chuyên sâu</h3>
-        <label class="check setting-row"><input id="show-scores" type="checkbox"><span><b>Hiện điểm mô hình trong nhật ký</b><small>Mặc định ẩn để nhật ký gọn gàng; tệp JSON xuất ra luôn giữ đủ số liệu.</small></span></label>
+        <label class="check setting-row"><input id="show-scores" type="checkbox"><span><b>Hiện điểm mô hình trong nhật ký</b><small>Tệp JSON luôn giữ đủ số liệu.</small></span></label>
       </div>
     </div>
   </dialog>
@@ -225,23 +224,23 @@
 
   <dialog id="pair-dialog" class="sheet" aria-labelledby="pair-title">
     <div class="sheet-head">
-      <h2 id="pair-title">Ghép điện thoại / iPad bằng mã QR</h2>
+      <h2 id="pair-title">Ghép máy bằng QR</h2>
       <form method="dialog"><button class="icon-btn" aria-label="Đóng ghép máy">Đóng</button></form>
     </div>
     <div class="sheet-body">
       <div class="pair-tabs" role="tablist" aria-label="Chọn vai trò thiết bị">
-        <button id="pair-source-tab" type="button" role="tab" aria-selected="true">Camera (Android / iPad)</button>
-        <button id="pair-watch-tab" type="button" role="tab" aria-selected="false">Máy xem (iPhone / iPad)</button>
+        <button id="pair-source-tab" type="button" role="tab" aria-selected="true">Camera</button>
+        <button id="pair-watch-tab" type="button" role="tab" aria-selected="false">Máy xem</button>
       </div>
       <div class="qr-card">
         <div id="pair-qr" class="qr-box" aria-live="polite"></div>
-        <p id="pair-desc" class="pair-desc">Quét bằng ứng dụng KoBi (tự tin cậy, không cần cài chứng chỉ) hoặc camera điện thoại (tự điền sẵn khóa).</p>
+        <p id="pair-desc" class="pair-desc"></p>
         <code id="pair-url" class="pair-url"></code>
       </div>
       <details id="pair-cert-box" class="pair-cert" hidden>
-        <summary>Lần đầu dùng trình duyệt (Android Chrome / Safari)?</summary>
+        <summary>Lần đầu mở bằng trình duyệt?</summary>
         <div class="pair-cert-body">
-          <p>Quét mã dưới đây 1 lần để tải chứng chỉ trực tiếp về điện thoại (không cần gửi qua Zalo/Email). Nếu dùng <b>App KoBi</b> trên iPhone/iPad thì bỏ qua bước này.</p>
+          <p>Quét một lần để cài chứng chỉ. App KoBi không cần bước này.</p>
           <div id="setup-qr" class="qr-box qr-small"></div>
           <code id="setup-url" class="pair-url"></code>
         </div>
