@@ -48,7 +48,7 @@ try {
         }
         Copy-Item -LiteralPath $AnalysisDirectory -Destination (Join-Path $runtime 'analysis') -Recurse
     }
-    foreach ($name in @('server.mjs', 'package.json', 'README.md', 'lib', 'web', 'docs')) {
+    foreach ($name in @('server.mjs', 'package.json', 'README.md', 'lib', 'web', 'design', 'docs')) {
         Copy-Item -LiteralPath (Join-Path $project $name) -Destination $stage -Recurse
     }
     Copy-Item -LiteralPath (Join-Path $project 'Setup-CanhNoi.cmd') -Destination (Join-Path $stage 'Setup-KoBi.cmd')
