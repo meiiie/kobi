@@ -3,6 +3,7 @@ import { VideoPose } from './pose.mjs';
 import { CryAudio } from './cry-audio.mjs';
 import { CryEpisodes, CrySourceAttribution, LiveMonitor, MotionDetector, SustainedCry } from './monitor.mjs';
 import { LocalPeer } from './peer.mjs';
+import { qrSvg } from './qr.mjs';
 
 const $ = id => document.getElementById(id);
 const setBtnText = (el, text) => {
@@ -936,6 +937,61 @@ for (const [btnId, dlgId] of [['settings-btn', 'settings-dialog'], ['guide-btn',
   $(btnId).addEventListener('click', () => $(dlgId).showModal());
   $(dlgId).addEventListener('click', event => { if (event.target === $(dlgId)) $(dlgId).close(); });
 }
+
+let pairingInfo = null;
+let pairRole = 'source';
+function renderPairDialog() {
+  if (!pairingInfo) return;
+  const isSource = pairRole === 'source';
+  $('pair-source-tab').setAttribute('aria-selected', String(isSource));
+  $('pair-watch-tab').setAttribute('aria-selected', String(!isSource));
+  const path = isSource ? 'capture' : '';
+  const fp = pairingInfo.certFingerprint ? `?fp=${pairingInfo.certFingerprint}` : '';
+  const token = isSource ? pairingInfo.sourceKey : pairingInfo.watchKey;
+  const qrPayload = `${pairingInfo.lanUrl}${path}${fp}#k=${encodeURIComponent(token)}`;
+  $('pair-qr').innerHTML = qrSvg(qrPayload);
+  $('pair-url').textContent = `${pairingInfo.lanUrl}${path}`;
+  $('pair-desc').textContent = isSource
+    ? 'Quét bằng App KoBi trên iPad/iPhone (không cần cài chứng chỉ) hoặc camera Android/iPad để phát hình và tiếng.'
+    : 'Quét bằng App KoBi hoặc Safari trên iPhone/iPad để xem camera ngay trong Wi-Fi nhà.';
+  const hasSetup = Boolean(pairingInfo.setupUrl);
+  $('pair-cert-box').hidden = !hasSetup;
+  if (hasSetup && !$('setup-qr').innerHTML) {
+    $('setup-qr').innerHTML = qrSvg(pairingInfo.setupUrl);
+    $('setup-url').textContent = pairingInfo.setupUrl;
+  }
+}
+$('pair-source-tab').addEventListener('click', () => { pairRole = 'source'; renderPairDialog(); });
+$('pair-watch-tab').addEventListener('click', () => { pairRole = 'watch'; renderPairDialog(); });
+$('pair-dialog').addEventListener('click', event => { if (event.target === $('pair-dialog')) $('pair-dialog').close(); });
+$('pair-btn').addEventListener('click', async () => {
+  try {
+    if (!pairingInfo) {
+      const r = await fetch('/api/pairing', { cache: 'no-store' });
+      if (!r.ok) throw new Error();
+      pairingInfo = await r.json();
+    }
+    renderPairDialog();
+    $('pair-dialog').showModal();
+  } catch {
+    message('Chưa lấy được mã QR ghép nối.');
+  }
+});
+
+// Consume pairing key passed via URL fragment (#k=...) and strip it from the address bar immediately.
+let pairedFromQR = false;
+{
+  const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const qrKey = hashParams.get('k');
+  if (qrKey || location.search) {
+    try { history.replaceState(null, '', location.pathname); } catch {}
+  }
+  if (qrKey && /^[A-Za-z0-9_-]{43,86}$/.test(qrKey)) {
+    $('key').value = qrKey;
+    if (role === 'source') $('microphone').checked = true;
+    pairedFromQR = true;
+  }
+}
 document.addEventListener('keydown', event => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const tag = document.activeElement?.tagName;
@@ -1015,9 +1071,14 @@ try {
     if (config.localViewer) {
       if (role === 'source') location.replace('/');
       document.querySelector('nav').hidden = true;
+      $('pair-btn').hidden = !config.hasPairing;
     }
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
-    $('connect-hint').textContent = config.localViewer ? 'Bấm Kết nối rồi mở nguồn camera trên điện thoại hoặc iPad.' : role === 'source' ? 'Nhập khóa phát để bắt đầu gửi hình.' : 'Nhập khóa xem để kết nối với nguồn camera.';
+    $('connect-hint').textContent = config.localViewer
+      ? (config.hasPairing ? 'Bấm Kết nối rồi bấm Ghép máy ở góc trên để quét QR trên Android / iPad / iPhone.' : 'Bấm Kết nối rồi mở nguồn camera trên điện thoại hoặc iPad.')
+      : pairedFromQR
+        ? (role === 'source' ? 'Đã nhận khóa từ mã QR · Bấm Bắt đầu phát.' : 'Đã nhận khóa từ mã QR · Bấm Kết nối.')
+        : role === 'source' ? 'Nhập khóa phát để bắt đầu gửi hình.' : 'Nhập khóa xem để kết nối với nguồn camera.';
   }
 } catch {
   message('Không đọc được cấu hình máy chủ.');

@@ -51,7 +51,7 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    func connect(address: String, key: String, as role: DeviceRole, withAudio: Bool) {
+    func connect(address: String, key: String, as role: DeviceRole, withAudio: Bool, pinnedFingerprint: String? = nil) {
         guard !active, !busy else { return }
         guard Self.isValidEndpoint(address),
               key.range(of: #"^[A-Za-z0-9_-]{43,86}$"#, options: .regularExpression) != nil,
@@ -64,7 +64,7 @@ final class MonitorModel: ObservableObject {
         self.role = role
         let id = UUID()
         runningID = id
-        let signal = Signaling(endpoint: url, key: key, role: role)
+        let signal = Signaling(endpoint: url, key: key, role: role, pinnedFingerprint: pinnedFingerprint)
         self.signal = signal
         task = Task { [weak self] in
             guard let self else { return }

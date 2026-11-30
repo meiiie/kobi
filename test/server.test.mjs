@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { Sessions } from '../lib/sessions.mjs';
-import { makeServer } from '../server.mjs';
+import { makeServer, makeSetupServer } from '../server.mjs';
+import { qrMatrix, qrSvg } from '../web/qr.mjs';
 
 test('roles own one lease each, and an old call cannot replace a new call', () => {
   let currentTime = 1_000;
@@ -122,4 +126,50 @@ test('file analysis accepts only bounded same-origin input on loopback', async t
   assert.equal((await post(base, 31201)).status, 413);
   assert.deepEqual(await (await post(base, 31200)).json(), { score: 0.75 });
   assert.equal((await fetch(base + '/fixture.mjs')).status, 404);
+});
+
+test('pairing info is exposed only on the PC loopback viewer and HTTP setup serves public certs only', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kobi-setup-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const profilePath = join(dir, 'KoBi-LAN.mobileconfig');
+  const certPath = join(dir, 'KoBi-LAN.cer');
+  writeFileSync(profilePath, '<plist>PROFILE</plist>');
+  writeFileSync(certPath, Buffer.from([0x30, 0x82, 0x01, 0x02]));
+
+  const pairing = {
+    lanUrl: 'https://192.168.1.22:8788/',
+    setupUrl: 'http://192.168.1.22:8789/setup',
+    trustName: 'KoBi LAN TEST',
+    certFingerprint: 'a'.repeat(64),
+    sourceKey: 'S'.repeat(43),
+    watchKey: 'W'.repeat(43),
+  };
+  assert.throws(() => makeServer({ pairing }), /loopback/);
+
+  const viewer = makeServer({ localViewer: true, pairing });
+  viewer.listen(0, '127.0.0.1');
+  await once(viewer, 'listening');
+  t.after(() => new Promise(resolve => viewer.close(resolve)));
+  const vUrl = `http://127.0.0.1:${viewer.address().port}`;
+  assert.equal((await (await fetch(vUrl + '/api/config')).json()).hasPairing, true);
+  assert.deepEqual(await (await fetch(vUrl + '/api/pairing')).json(), pairing);
+
+  const setup = makeSetupServer({ lanUrl: pairing.lanUrl, profilePath, certPath, trustName: pairing.trustName });
+  setup.listen(0, '127.0.0.1');
+  await once(setup, 'listening');
+  t.after(() => new Promise(resolve => setup.close(resolve)));
+  const sUrl = `http://127.0.0.1:${setup.address().port}`;
+  const html = await (await fetch(sUrl + '/setup')).text();
+  assert.ok(html.includes('KoBi-LAN.mobileconfig') && html.includes('KoBi-LAN.cer'));
+  assert.ok(!html.includes(pairing.sourceKey) && !html.includes(pairing.watchKey));
+  const prof = await fetch(sUrl + '/KoBi-LAN.mobileconfig');
+  assert.equal(prof.status, 200);
+  assert.equal(prof.headers.get('content-type'), 'application/x-apple-aspen-config');
+  const cer = await fetch(sUrl + '/KoBi-LAN.cer');
+  assert.equal(cer.status, 200);
+  assert.equal(cer.headers.get('content-type'), 'application/x-x509-ca-cert');
+
+  const sample = `${pairing.lanUrl}capture?fp=${pairing.certFingerprint}#k=${pairing.sourceKey}`;
+  assert.equal(qrMatrix(sample).length, 45);
+  assert.ok(qrSvg(sample).startsWith('<svg '));
 });

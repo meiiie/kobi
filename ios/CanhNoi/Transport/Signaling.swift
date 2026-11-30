@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Security
 
 enum DeviceRole: String, CaseIterable, Identifiable {
     case watch, source
@@ -22,23 +24,26 @@ struct SignalingError: LocalizedError {
     var errorDescription: String? { detail }
 }
 
-final class Signaling: NSObject, URLSessionTaskDelegate {
+final class Signaling: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     private let endpoint: URL
     private let key: String
     private let role: DeviceRole
+    private let pinnedFingerprint: String?
     private let client = UUID().uuidString.lowercased()
-    private let session: URLSession
+    private var session: URLSession!
 
-    init(endpoint: URL, key: String, role: DeviceRole) {
+    init(endpoint: URL, key: String, role: DeviceRole, pinnedFingerprint: String? = nil) {
         self.endpoint = endpoint
         self.key = key
         self.role = role
+        self.pinnedFingerprint = pinnedFingerprint?.lowercased()
+        super.init()
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 6
         config.timeoutIntervalForResource = 9
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
     func join() async throws -> SignalingState {
@@ -87,6 +92,33 @@ final class Signaling: NSObject, URLSessionTaskDelegate {
             throw SignalingError(status: http.statusCode, detail: detail)
         }
         return body
+    }
+
+    func urlSession(
+        _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let expected = pinnedFingerprint else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let der = SecCertificateCopyData(leaf) as Data
+        let digest = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+        if digest == expected {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
     }
 
     func urlSession(

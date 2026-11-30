@@ -1,3 +1,4 @@
+import AVFoundation
 import MonitorCore
 import SwiftUI
 import WebRTC
@@ -6,12 +7,15 @@ struct MonitorView: View {
     @StateObject private var model = MonitorModel()
     @Environment(\.scenePhase) private var phase
     @State private var role: DeviceRole = .watch
-    @State private var address = ""
+    @State private var address = UserDefaults.standard.string(forKey: "kobi-last-address") ?? ""
     @State private var key = ""
+    @State private var pinnedFingerprint = UserDefaults.standard.string(forKey: "kobi-last-fp")
     @State private var microphone = false
     @State private var showFull = false
     @State private var showErase = false
     @State private var showGuide = false
+    @State private var showScanner = false
+    @State private var scanError: String?
     @State private var kind: EventKind?
     @State private var dateOnly = false
     @State private var day = Date()
@@ -102,6 +106,43 @@ struct MonitorView: View {
             .alert("Xóa nhật ký trên thiết bị này?", isPresented: $showErase) {
                 Button("Xóa", role: .destructive) { model.erase() }
                 Button("Hủy", role: .cancel) {}
+            }
+            .sheet(isPresented: $showScanner) {
+                NavigationStack {
+                    QRScannerView { code in
+                        if let parsed = PairingPayload.parse(code) {
+                            showScanner = false
+                            scanError = nil
+                            role = parsed.isSource ? .source : .watch
+                            address = parsed.endpoint
+                            pinnedFingerprint = parsed.fingerprint
+                            UserDefaults.standard.set(parsed.endpoint, forKey: "kobi-last-address")
+                            if let fp = parsed.fingerprint { UserDefaults.standard.set(fp, forKey: "kobi-last-fp") }
+                            if parsed.isSource { microphone = true }
+                            model.connect(address: parsed.endpoint, key: parsed.key, as: role,
+                                          withAudio: parsed.isSource ? true : false, pinnedFingerprint: parsed.fingerprint)
+                        } else {
+                            scanError = "Mã QR không phải mã ghép nối của KoBi."
+                        }
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                    .overlay(alignment: .bottom) {
+                        Text(scanError ?? "Hướng camera vào mã QR trên màn hình KoBi của máy tính.")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                            .padding(20)
+                    }
+                    .navigationTitle("Quét mã QR")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Đóng") { showScanner = false }
+                        }
+                    }
+                }
             }
         }
         .tint(accent)
@@ -197,6 +238,19 @@ struct MonitorView: View {
                 Button("Ngắt kết nối", systemImage: "stop.circle", role: .destructive) { model.stop() }
                     .buttonStyle(.bordered)
             } else {
+                Button {
+                    scanError = nil
+                    showScanner = true
+                } label: {
+                    Label("Quét mã QR trên PC", systemImage: "qrcode.viewfinder")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                Text("Tự nhận địa chỉ, khóa và chứng chỉ bảo mật — không cần cài hồ sơ.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Divider()
                 Picker("Vai trò", selection: $role) {
                     ForEach(DeviceRole.allCases) { Text($0.title).tag($0) }
                 }
@@ -211,13 +265,15 @@ struct MonitorView: View {
                     .textFieldStyle(.roundedBorder)
                 if role == .source { Toggle("Phát kèm âm thanh", isOn: $microphone) }
                 HStack {
-                    Button(role == .watch ? "Kết nối" : "Bắt đầu phát") {
-                        model.connect(address: address.trimmingCharacters(in: .whitespacesAndNewlines),
+                    Button(role == .watch ? "Kết nối thủ công" : "Bắt đầu phát thủ công") {
+                        let cleanAddr = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                        UserDefaults.standard.set(cleanAddr, forKey: "kobi-last-address")
+                        model.connect(address: cleanAddr,
                                       key: key.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      as: role, withAudio: microphone)
+                                      as: role, withAudio: microphone, pinnedFingerprint: pinnedFingerprint)
                         key = ""
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                 }
             }
             if let error = model.error { Text(error).font(.callout).foregroundStyle(.red) }
@@ -274,6 +330,65 @@ private struct CameraSurface: UIViewRepresentable {
     let view: RTCMTLVideoView
     func makeUIView(context: Context) -> UIView { view }
     func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+private struct QRScannerView: UIViewControllerRepresentable {
+    let onCode: (String) -> Void
+    func makeUIViewController(context: Context) -> QRScannerController {
+        let controller = QRScannerController()
+        controller.onCode = onCode
+        return controller
+    }
+    func updateUIViewController(_ uiViewController: QRScannerController, context: Context) {}
+}
+
+private final class QRScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onCode: ((String) -> Void)?
+    private let capture = AVCaptureSession()
+    private var preview: AVCaptureVideoPreviewLayer?
+    private var handled = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              capture.canAddInput(input) else { return }
+        capture.addInput(input)
+        let output = AVCaptureMetadataOutput()
+        guard capture.canAddOutput(output) else { return }
+        capture.addOutput(output)
+        output.setMetadataObjectsDelegate(self, queue: .main)
+        output.metadataObjectTypes = [.qr]
+        let layer = AVCaptureVideoPreviewLayer(session: capture)
+        layer.videoGravity = .resizeAspectFill
+        layer.frame = view.bounds
+        view.layer.addSublayer(layer)
+        preview = layer
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.capture.startRunning() }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        preview?.frame = view.bounds
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if capture.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.capture.stopRunning() }
+        }
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        guard !handled, let item = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+              let value = item.stringValue else { return }
+        handled = true
+        onCode?(value)
+    }
 }
 
 private extension FeedState {

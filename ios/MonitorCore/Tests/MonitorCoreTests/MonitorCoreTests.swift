@@ -43,4 +43,17 @@ final class MonitorCoreTests: XCTestCase {
         let scores = [0.9, 0.8, 0.9, 0.8, 0.1, 0.1, 0.1, 0.1, 0.8, 0.8, 0.9]
         XCTAssertEqual(scores.map { detector.sample($0) }, [false, true, false, false, false, false, false, false, false, true, false])
     }
+
+    func testPairingPayloadParsesLANQRAndRejectsInvalidInputs() {
+        let key = String(repeating: "A", count: 43)
+        let fp = String(repeating: "a1", count: 32)
+        let cam = PairingPayload.parse("https://192.168.1.22:8788/capture?fp=\(fp)#k=\(key)")
+        XCTAssertEqual(cam, PairingPayload(endpoint: "https://192.168.1.22:8788", isSource: true, key: key, fingerprint: fp))
+        let watch = PairingPayload.parse("https://10.0.0.5:8788/#k=\(key)")
+        XCTAssertEqual(watch, PairingPayload(endpoint: "https://10.0.0.5:8788", isSource: false, key: key, fingerprint: nil))
+        XCTAssertNil(PairingPayload.parse("http://192.168.1.22:8788/#k=\(key)"))
+        XCTAssertNil(PairingPayload.parse("https://8.8.8.8:8788/#k=\(key)"))
+        XCTAssertNil(PairingPayload.parse("https://192.168.1.22:8788/?fp=bad#k=\(key)"))
+        XCTAssertNil(PairingPayload.parse("https://192.168.1.22:8788/#k=short"))
+    }
 }

@@ -219,18 +219,34 @@ try {
             }
             if (-not [IO.File]::Exists($profile)) { Write-PhoneProfile $profile $identity $rootCertificate }
             if (-not [IO.File]::Exists($publicRoot)) { [IO.File]::WriteAllBytes($publicRoot, $rootCertificate.Export('Cert')) }
+            $leafObj = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                [Convert]::FromBase64String($leaf.pfx), $leaf.password, $flags)
+            try {
+                $sha = [Security.Cryptography.SHA256]::Create()
+                try {
+                    $leafFingerprint = ([BitConverter]::ToString($sha.ComputeHash($leafObj.Export('Cert'))) -replace '-', '').ToLowerInvariant()
+                } finally { $sha.Dispose() }
+            } finally { $leafObj.Dispose() }
         } finally { $rootCertificate.Dispose() }
     } finally { $lock.Dispose() }
 
     $url = "https://${Ip}:${Port}/"
+    $setupUrl = "http://${Ip}:$($Port + 1)/setup"
     if ($Json) {
-        [ordered]@{ state = 'prepared'; url = $url; profile = $profile; windowsCertificate = $publicRoot; root = $identity.name; expires = $leaf.expires } |
+        [ordered]@{ state = 'prepared'; url = $url; setupUrl = $setupUrl; profile = $profile; windowsCertificate = $publicRoot; root = $identity.name; fingerprint = $leafFingerprint; expires = $leaf.expires } |
             ConvertTo-Json -Compress
     } else {
         Write-Host "KoBi LAN: $url"
+        Write-Host "Setup 1-cham (quet QR hoac mo tren dien thoai): $setupUrl"
         Write-Host "Public trust profile: $profile"
         Write-Host "Public Windows certificate: $publicRoot"
         Write-Host "Trust display name: $($identity.name)"
+        try {
+            $pubWifi = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
+            if ($pubWifi.Count -gt 0) {
+                Write-Host "Luu y Firewall: Mang $($pubWifi[0].Name) dang o che do Public. Hay bam Allow neu Windows Firewall hoi quyen cho node.exe."
+            }
+        } catch { }
         if ($ShowKeys) {
             Write-Host "Watch key:  $($identity.watchKey)"
             Write-Host "Source key: $($identity.sourceKey)"
@@ -252,6 +268,10 @@ try {
     $env:BABY_WATCH_KEY = $identity.watchKey
     $env:BABY_TLS_PFX_B64 = $leaf.pfx
     $env:BABY_TLS_PFX_PASSWORD = $leaf.password
+    $env:BABY_SETUP_PROFILE = $profile
+    $env:BABY_SETUP_CERT = $publicRoot
+    $env:BABY_CERT_FP = $leafFingerprint
+    $env:BABY_TRUST_NAME = $identity.name
     Remove-Item Env:BABY_TLS_KEY, Env:BABY_TLS_CERT -ErrorAction SilentlyContinue
     $nodeArgs = @((Join-Path $repo 'server.mjs'))
     if ($OpenViewer) { $nodeArgs += '--open-watch' }

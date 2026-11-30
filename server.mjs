@@ -21,6 +21,7 @@ const assets = new Map([
   ['/pcm-worklet.mjs', ['pcm-worklet.mjs', 'text/javascript']],
   ['/pose.mjs', ['pose.mjs', 'text/javascript']],
   ['/cry-audio.mjs', ['cry-audio.mjs', 'text/javascript']],
+  ['/qr.mjs', ['qr.mjs', 'text/javascript']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/app-icon-192.png', ['app-icon-192.png', 'image/png']],
   ['/app-icon-512.png', ['app-icon-512.png', 'image/png']],
@@ -144,12 +145,91 @@ function connectionOptions(env) {
   return { host, port, tokens, tls, ...models };
 }
 
+export function makeSetupServer({ lanUrl, profilePath = null, certPath = null, trustName = 'KoBi LAN' } = {}) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const pageHtml = () => {
+    const safeUrl = esc(lanUrl);
+    const safeTrust = esc(trustName);
+    const hasProfile = Boolean(profilePath && existsSync(profilePath));
+    const hasCert = Boolean(certPath && existsSync(certPath));
+    return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KoBi · Cài chứng chỉ Wi-Fi nhà</title>
+<style>
+:root{color-scheme:light dark;font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:#0d131a;color:#ebf1f8;padding:20px 16px 36px}
+main{max-width:460px;margin:0 auto;display:grid;gap:14px}
+.card{background:#141d28;border:1px solid #253447;border-radius:16px;padding:18px}
+h1{margin:0 0 6px;font-size:22px;letter-spacing:-.02em}
+h2{margin:0 0 8px;font-size:16px}
+p,li{margin:0;color:#a8bacf;font-size:14px}
+ol{margin:10px 0 0;padding-left:18px;display:grid;gap:6px}
+b{color:#ebf1f8}
+.btn{display:block;text-align:center;text-decoration:none;font-weight:700;border-radius:11px;padding:12px 16px;margin-top:12px}
+.primary{background:#4ca3ff;color:#071320}
+.ghost{background:#1b2735;color:#ebf1f8;border:1px solid #2d4057}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;background:#172d47;color:#73b8ff;font-size:12px;font-weight:600;margin-bottom:8px}
+</style></head><body><main>
+<div class="card"><span class="badge">KoBi · Neko Core · Wi-Fi nhà</span>
+<h1>Cài chứng chỉ 1 lần</h1>
+<p>Chỉ cần làm 1 lần cho trình duyệt (Safari / Chrome) tin cậy máy chủ nội bộ <b>${safeTrust}</b>. Không gửi dữ liệu ra Internet.</p></div>
+${hasProfile ? `<div class="card"><h2>iPhone / iPad (Safari)</h2>
+<a class="btn primary" href="/KoBi-LAN.mobileconfig">1. Tải hồ sơ tin cậy KoBi</a>
+<ol><li>Bấm <b>Cho phép</b> khi Safari hỏi tải hồ sơ.</li>
+<li>Mở <b>Cài đặt → Đã tải về hồ sơ → Cài đặt</b>.</li>
+<li>Vào <b>Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận</b> → bật <b>${safeTrust}</b>.</li></ol></div>` : ''}
+${hasCert ? `<div class="card"><h2>Android (Chrome)</h2>
+<a class="btn primary" href="/KoBi-LAN.cer">1. Tải chứng chỉ KoBi (.cer)</a>
+<ol><li>Mở <b>Cài đặt → Bảo mật → Mã hóa &amp; thông tin xác thực → Cài đặt chứng chỉ → Chứng chỉ CA</b>.</li>
+<li>Chọn tệp <b>KoBi-LAN.cer</b> vừa tải trong thư mục Download.</li></ol></div>` : ''}
+<div class="card"><h2>Sau khi cài xong</h2>
+<p>Quay lại màn hình máy tính quét <b>mã QR kết nối</b> (tự điền sẵn khóa), hoặc bấm mở trực tiếp:</p>
+<a class="btn ghost" href="${safeUrl}capture">Mở làm Nguồn camera</a>
+<a class="btn ghost" href="${safeUrl}">Mở làm Máy xem</a></div>
+</main></body></html>`;
+  };
+  const srv = http((request, response) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    if (request.method !== 'GET') { response.writeHead(405); response.end(); return; }
+    const url = new URL(request.url, 'http://local.invalid');
+    if (url.pathname === '/' || url.pathname === '/setup') {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      response.end(pageHtml());
+      return;
+    }
+    if (url.pathname === '/KoBi-LAN.mobileconfig' && profilePath && existsSync(profilePath)) {
+      response.writeHead(200, {
+        'Content-Type': 'application/x-apple-aspen-config',
+        'Content-Disposition': 'attachment; filename="KoBi-LAN.mobileconfig"',
+      });
+      response.end(readFileSync(profilePath));
+      return;
+    }
+    if (url.pathname === '/KoBi-LAN.cer' && certPath && existsSync(certPath)) {
+      response.writeHead(200, {
+        'Content-Type': 'application/x-x509-ca-cert',
+        'Content-Disposition': 'attachment; filename="KoBi-LAN.cer"',
+      });
+      response.end(readFileSync(certPath));
+      return;
+    }
+    response.writeHead(404);
+    response.end('Not found');
+  });
+  srv.requestTimeout = 8_000;
+  srv.headersTimeout = 6_000;
+  srv.maxConnections = 16;
+  return srv;
+}
+
 export function makeServer({
   host = '127.0.0.1', tls = null, tokens = null, sessions = new Sessions(), classifier = null, pose = null, beats = null, face = null,
-  localViewer = false,
+  localViewer = false, pairing = null,
 } = {}) {
   if ((host !== '127.0.0.1' || tokens) && (!tls || !tokens)) throw new Error('LAN cần HTTPS và khóa.');
   if (localViewer && (host !== '127.0.0.1' || tokens || tls)) throw new Error('Cửa sổ xem trên PC cần loopback.');
+  if (pairing && !localViewer) throw new Error('Thông tin ghép nối chỉ được mở trên loopback PC.');
   const localFiles = !tokens && !localViewer;
   const models = [
     ['audio', 'cry', classifier, pcmBytes, 'score'], ['beats', 'beats', beats, beatsBytes, 'score'],
@@ -183,12 +263,18 @@ export function makeServer({
         const isSslam = Boolean(beats?.sslam);
         reply(response, 200, {
           localFiles, localViewer,
+          hasPairing: Boolean(localViewer && pairing),
           cry: Boolean(classifier), pose: Boolean(pose), beats: Boolean(beats), face: Boolean(face),
           beatsModel: isSslam ? 'sslam-int8' : beats ? 'beats' : null,
           cryConfirmThreshold: isSslam ? 0.10 : 0.24,
           cryConfirmExit: isSslam ? 0.05 : 0.12,
           videoVersion: 8,
         });
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/api/pairing') {
+        if (!localViewer || !pairing) { reply(response, 404, { error: 'Không tìm thấy.' }); return; }
+        reply(response, 200, pairing);
         return;
       }
       if (fileWorkers.has(url.pathname)) {
@@ -311,8 +397,29 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       console.log(`KoBi · ${options.tls ? 'https' : 'http'}://${options.host}:${port}`);
       if (openVideo) openBrowser();
       if (options.tls && options.host !== '127.0.0.1') {
+        const lanUrl = `https://${options.host}:${port}/`;
+        const setupPort = port + 1;
+        const profilePath = process.env.BABY_SETUP_PROFILE || null;
+        const certPath = process.env.BABY_SETUP_CERT || null;
+        const trustName = process.env.BABY_TRUST_NAME || 'KoBi LAN';
+        const certFingerprint = /^[0-9a-f]{64}$/i.test(process.env.BABY_CERT_FP || '') ? process.env.BABY_CERT_FP.toLowerCase() : null;
+        let setupUrl = null;
+        if ((profilePath && existsSync(profilePath)) || (certPath && existsSync(certPath))) {
+          setupUrl = `http://${options.host}:${setupPort}/setup`;
+          const setupSrv = makeSetupServer({ lanUrl, profilePath, certPath, trustName });
+          setupSrv.once('error', () => console.error('Cổng tải chứng chỉ 1 chạm đang được dùng.'));
+          setupSrv.listen(setupPort, options.host, () => console.log(`KoBi · Setup 1 chạm: ${setupUrl}`));
+        }
+        const pairing = {
+          lanUrl,
+          setupUrl,
+          trustName,
+          certFingerprint,
+          sourceKey: options.tokens.source,
+          watchKey: options.tokens.watch,
+        };
         const { classifier, beats, pose, face } = options;
-        const viewer = makeServer({ localViewer: true, sessions, classifier, beats, pose, face });
+        const viewer = makeServer({ localViewer: true, sessions, classifier, beats, pose, face, pairing });
         viewer.once('error', () => console.error('Cổng xem trên PC đang được dùng. Có thể mở địa chỉ HTTPS bằng khóa xem.'));
         viewer.listen(port, '127.0.0.1', () => {
           console.log('KoBi trên PC · ' + localURL());
