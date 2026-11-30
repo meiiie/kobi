@@ -523,6 +523,7 @@ async function openSession(event) {
     if (generation !== token) return;
     $('disconnect').disabled = false;
     if (source) watchSourceCamera(source, token);
+    void holdScreen();
   } catch (error) {
     if (generation !== token) return;
     await closeSession();
@@ -530,8 +531,18 @@ async function openSession(event) {
   }
 }
 
+let screenLock = null;
+async function holdScreen() {
+  if (role !== 'source' || !peer || document.hidden || screenLock || !navigator.wakeLock) return;
+  try {
+    screenLock = await navigator.wakeLock.request('screen');
+    screenLock.addEventListener('release', () => { screenLock = null; });
+  } catch {}
+}
+
 async function closeSession(keepStats = false) {
   const closing = ++generation;
+  screenLock?.release().catch(() => {});
   const previousPeer = peer;
   const previousFile = fileURL;
   fileURL = null;
@@ -1072,7 +1083,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (fileURL) pauseFile();
     else stopAnalysis();
-  } else if (peer && liveAudioWanted && !analysis && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
+  } else void holdScreen();
+  if (!document.hidden && peer && liveAudioWanted && !analysis && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
   renderStatus();
 });
 window.addEventListener('pagehide', () => { void closeSession(); });
