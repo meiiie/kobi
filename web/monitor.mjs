@@ -68,14 +68,27 @@ export class MotionDetector {
       return { clear, began: false };
     }
     let changed = 0;
+    let maxTileRatio = 0;
     if (this.previous) {
       const shift = mean - this.previousMean;
+      const width = 48;
+      const tileWidth = 12;
+      const tileHeight = 9;
+      const tiles = luma.length === width * 27 ? new Uint8Array(4 * 3) : null;
       for (let i = 0; i < luma.length; i += 1) {
-        if (Math.abs((luma[i] - this.previous[i]) - shift) >= 25) changed += 1;
+        if (Math.abs((luma[i] - this.previous[i]) - shift) >= 25) {
+          changed += 1;
+          if (tiles) {
+            const tileRow = Math.floor(i / (width * tileHeight));
+            const tileColumn = Math.floor((i % width) / tileWidth);
+            tiles[tileRow * 4 + tileColumn] += 1;
+          }
+        }
       }
+      if (tiles) maxTileRatio = Math.max(...tiles) / (tileWidth * tileHeight);
     }
     this.ratio = changed / luma.length;
-    const motion = this.ratio >= 0.12;
+    const motion = this.ratio >= 0.12 || maxTileRatio >= 0.28;
     this.previous = luma;
     this.previousMean = mean;
     this.high = motion ? Math.min(this.high + 1, 2) : 0;

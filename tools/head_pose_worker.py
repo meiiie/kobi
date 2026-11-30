@@ -48,17 +48,20 @@ def nms_boxes(boxes, limit, iou_threshold=.45):
 
 
 def extract_wholebody_detections(raw, body_min=.20, head_min=.22, face_min=.35):
-    def boxes_for_scores(scores, limit, threshold):
+    def boxes_for_scores(scores, limit, threshold, *, cap_body_size=False):
         keep = scores >= threshold
         centers = raw[keep, :2] / FRAME_SIZE
         half = raw[keep, 2:4] / (2 * FRAME_SIZE)
         boxes = np.clip(np.column_stack((centers - half, centers + half)), 0, 1)
-        valid = ((boxes[:, 2:] - boxes[:, :2]) > 0).all(axis=1)
+        width, height = (boxes[:, 2:] - boxes[:, :2]).T
+        valid = (width > 0) & (height > 0)
+        if cap_body_size:
+            valid &= (width * height <= .72) & ~((width > .90) & (height > .80))
         boxes, scores = boxes[valid], scores[keep][valid]
         return nms_boxes([[*b.tolist(), float(s)] for b, s in zip(boxes, scores)], limit)
 
     return (
-        boxes_for_scores(raw[:, 4:7].max(axis=1), 8, body_min),
+        boxes_for_scores(raw[:, 4:7].max(axis=1), 8, body_min, cap_body_size=True),
         boxes_for_scores(raw[:, 11], 6, head_min),
         boxes_for_scores(raw[:, 20], 8, face_min),
     )
@@ -126,6 +129,7 @@ class HeadPoseModel:
             self.yunet = YuNet(yunet_path)
         self.preferred_k = 0
         self.frame_index = 0
+        self.alt_index = 0
 
     def head_pose(self, rgb, box):
         self.pose.set_tensor(self.images, crop_head_64(rgb, box))
@@ -154,11 +158,12 @@ class HeadPoseModel:
         if (self.frame_index % 6 == 0 or not any(box[4] >= .35 for box in head_boxes)
                 or not any(box[4] >= .30 for box in bodies)):
             views = {self.preferred_k: (bodies, head_boxes, faces)}
-            for k in (0, 1, 3):
-                if k != self.preferred_k:
-                    views[k] = self._detect_view(rgb, k)
-            self.preferred_k = max((0, 1, 3), key=lambda k: round(
-                sum(box[4] for boxes in views[k][:2] for box in boxes), 7))
+            alternates = [k for k in (0, 1, 3) if k != self.preferred_k]
+            alternate_k = alternates[self.alt_index]
+            self.alt_index = (self.alt_index + 1) % 2
+            views[alternate_k] = self._detect_view(rgb, alternate_k)
+            self.preferred_k = max(views, key=lambda k: (
+                round(sum(box[4] for boxes in views[k][:2] for box in boxes), 7), -k))
             bodies, head_boxes, faces = (
                 nms_boxes([box for view in views.values() for box in view[i]], limit)
                 for i, limit in enumerate((8, 6, 8))

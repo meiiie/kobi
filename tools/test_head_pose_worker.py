@@ -56,6 +56,18 @@ class HeadPoseWorkerTests(unittest.TestCase):
         self.assertEqual([head[4] for head in heads], [.42, .22])
         self.assertEqual(faces, [])
 
+    def test_filters_full_frame_bodies_without_capping_heads_or_faces(self):
+        raw = np.zeros((2, 38), dtype=np.float32)
+        raw[0, :4] = np.array([.49, .48, .94, .88]) * 640
+        raw[0, [4, 11, 20]] = .58
+        raw[1, :4] = [320, 320, 256, 384]
+        raw[1, 6] = .45
+
+        bodies, heads, faces = extract_wholebody_detections(raw)
+        np.testing.assert_allclose(bodies, [[.3, .2, .7, .8, .45]])
+        np.testing.assert_allclose(heads, [[.02, .04, .96, .92, .58]], atol=1e-7)
+        np.testing.assert_allclose(faces, [[.02, .04, .96, .92, .58]], atol=1e-7)
+
     def test_sticky_orientation_uses_fallback_then_refreshes_on_sixth_frame(self):
         rgb = np.zeros((640, 640, 3), dtype=np.uint8)
         upright_head = [.6, .3, .7, .4, .5]
@@ -64,7 +76,7 @@ class HeadPoseWorkerTests(unittest.TestCase):
         calls = []
         model = HeadPoseModel.__new__(HeadPoseModel)
         model.yunet = None
-        model.preferred_k = model.frame_index = 0
+        model.preferred_k = model.frame_index = model.alt_index = 0
 
         def detect_view(image, k):
             self.assertIs(image, rgb)
@@ -81,20 +93,21 @@ class HeadPoseWorkerTests(unittest.TestCase):
 
         model._detect_view = detect_view
         model.head_pose = estimate_pose
-        for frame in range(1, 7):
+        for frame in range(1, 13):
             with self.subTest(frame=frame):
                 calls.clear()
                 result = model.score(rgb)
-                self.assertEqual(calls, [0, 1, 3] if frame == 1 else [1, 0, 3] if frame == 6 else [1])
+                self.assertEqual(calls, {1: [0, 1], 6: [1, 3], 12: [1, 0]}.get(frame, [1]))
                 self.assertEqual(model.preferred_k, 1)
                 np.testing.assert_allclose(result['bodies'], [horizontal_body])
-                expected = [upright_head, horizontal_head] if frame in (1, 6) else [horizontal_head]
+                expected = [upright_head, horizontal_head] if frame in (1, 12) else [horizontal_head]
                 np.testing.assert_allclose([head['box'] for head in result['heads']], expected)
 
-    def test_missing_strong_head_triggers_sweep_and_equal_scores_restore_upright(self):
+    def test_missing_strong_head_checks_alternate_and_equal_scores_restore_upright(self):
         model = HeadPoseModel.__new__(HeadPoseModel)
         model.yunet = None
         model.preferred_k, model.frame_index = 3, 1
+        model.alt_index = 0
         body = [.1, .2, .6, .8, .7]
         head = [.15, .2, .25, .3, .34]
         calls = []
@@ -106,8 +119,21 @@ class HeadPoseWorkerTests(unittest.TestCase):
         model._detect_view = detect_view
         model.head_pose = lambda rgb, box: {'box': box}
         model.score(np.zeros((640, 640, 3), dtype=np.uint8))
-        self.assertEqual(calls, [3, 0, 1])
+        self.assertEqual(calls, [3, 0])
         self.assertEqual(model.preferred_k, 0)
+
+    def test_empty_frames_check_both_alternates_with_two_views_per_frame(self):
+        model = HeadPoseModel.__new__(HeadPoseModel)
+        model.yunet = None
+        model.preferred_k = model.frame_index = model.alt_index = 0
+        rgb = np.zeros((640, 640, 3), dtype=np.uint8)
+        model._detect_view = Mock(return_value=([], [], []))
+
+        for alternate in (1, 3):
+            model._detect_view.reset_mock()
+            result = model.score(rgb)
+            self.assertEqual([call.args[1] for call in model._detect_view.call_args_list], [0, alternate])
+            self.assertEqual((result['bodies'], result['heads'], result['faces']), ([], [], []))
 
     def test_crop_has_bilinear_padding_rgb_order_and_normalization(self):
         rgb = np.zeros((640, 640, 3), dtype=np.uint8)

@@ -72,6 +72,40 @@ test('motion ignores uniform brightness shifts and still detects local changes',
   ]);
 });
 
+test('motion starts after two changes inside one tile below the whole-frame threshold', () => {
+  const motion = new MotionDetector();
+  const original = Uint8Array.from({ length: 48 * 27 }, (_, i) => i % 2 ? 60 : 120);
+  const moved = original.slice();
+  for (let y = 18; y < 23; y += 1) moved.fill(190, y * 48 + 36, y * 48 + 44);
+
+  assert.deepEqual(motion.sample(original), { clear: true, began: false });
+  assert.deepEqual(motion.sample(moved), { clear: true, began: false });
+  assert.deepEqual(motion.sample(original), { clear: true, began: true });
+  assert.equal(motion.ratio, 40 / (48 * 27));
+});
+
+test('motion tiles ignore a uniform 35-luma jump and its reversal', () => {
+  const motion = new MotionDetector();
+  const original = Uint8Array.from({ length: 48 * 27 }, (_, i) => i % 2 ? 60 : 120);
+  const brighter = original.map(value => value + 35);
+
+  for (const frame of [original, brighter, original]) {
+    assert.deepEqual(motion.sample(frame), { clear: true, began: false });
+    assert.equal(motion.ratio, 0);
+  }
+});
+
+test('motion tiles ignore sparse pixel noise across the frame', () => {
+  const motion = new MotionDetector();
+  const original = Uint8Array.from({ length: 48 * 27 }, (_, i) => i % 2 ? 60 : 120);
+  // This fixed pattern changes four to six pixels in each 108-pixel tile.
+  const noisy = original.map((value, i) => (i * 97) % 1297 < 64 ? 180 - value : value);
+
+  for (const frame of [original, noisy, original]) {
+    assert.deepEqual(motion.sample(frame), { clear: true, began: false });
+  }
+});
+
 test('cry score fixture rearms only after consecutive quiet intervals', () => {
   const gate = new CryEpisodes();
   const fixture = [0.09, 0.10, 0.4, ...Array(8).fill(0.04), 0.2];
