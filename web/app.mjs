@@ -88,6 +88,10 @@ let lastYamnetScore, lastSslamScore;
 let review;
 let messageOwner;
 const clips = new Map();
+const autoClipKinds = new Set(['motion', 'cry', 'crySustained', 'faceLost']);
+let clipScope = new AbortController();
+let autoClip;
+let lastAutoClipAt = -Infinity;
 
 function status(state) {
   if (lastState !== state) {
@@ -239,6 +243,7 @@ function addEvent(kind, score = null, position = fileURL ? video.currentTime : n
   }
   renderEvents();
   publishHubEvent(row);
+  if (autoClipKinds.has(kind)) void autoCaptureEventClip(row);
   if ((kind === 'lost' && $('alerts').checked)) announce(eventNames[kind], { chime: true });
   return row;
 }
@@ -304,23 +309,26 @@ function renderEvents() {
       + (showScores && Number.isFinite(row.score) ? ' · Điểm ' + row.score.toFixed(2) : '');
     if (Number.isFinite(row.score)) detail.title = 'Điểm mô hình: ' + row.score.toFixed(2);
     item.append(heading, detail);
-    if (row.kind === 'clip') {
-      const href = clips.get(row.id);
-      if (href) {
-        const button = document.createElement('button');
-        button.className = 'clip-btn';
-        button.textContent = 'Xem lại';
-        button.type = 'button';
-        button.addEventListener('click', () => {
-          $('replay').querySelector('video').src = href;
-          $('replay').showModal();
-        });
-        item.append(button);
-      } else {
-        const note = document.createElement('small');
-        note.textContent = 'Đoạn hình chỉ lưu trong bộ nhớ của phiên xem.';
-        item.append(note);
-      }
+    const clipRow = group.find(entry => clips.has(entry.id));
+    if (clipRow) {
+      const button = document.createElement('button');
+      button.className = 'clip-btn';
+      button.textContent = 'Xem lại';
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        const href = clips.get(clipRow.id);
+        if (!href) return;
+        const dialog = $('replay');
+        const player = dialog.querySelector('video');
+        player.src = href;
+        dialog.showModal();
+        void player.play().catch(() => {});
+      });
+      item.append(button);
+    } else if (row.kind === 'clip') {
+      const note = document.createElement('small');
+      note.textContent = 'Đoạn hình chỉ lưu trong bộ nhớ của phiên xem.';
+      item.append(note);
     }
     if (detectionKinds.has(row.kind)) {
       const bar = document.createElement('div');
@@ -694,6 +702,7 @@ async function closeSession(keepStats = false) {
   const previousFile = fileURL;
   const previousRtspPlayer = rtspPlayer;
   const wasRtsp = rtspActive;
+  autoClip?.abort();
   fileURL = null;
   rtspActive = false;
   rtspIp = null;
@@ -772,53 +781,119 @@ function placeRegion() {
   });
 }
 
-function beginRecord() {
-  if (!remote || capturing) return;
-  const position = fileURL ? video.currentTime : null;
-  const recordingGeneration = generation;
-  const chunks = [];
-  let total = 0;
-  try {
-    const videoOnly = new MediaStream(remote.getVideoTracks());
-    const recorder = new MediaRecorder(videoOnly, { videoBitsPerSecond: 1_200_000 });
-    capturing = recorder;
-    const timer = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 8_000);
-    let tick = 0;
+function resetReplay() {
+  const player = $('replay').querySelector('video');
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+}
+
+function removeClip(id) {
+  const href = clips.get(id);
+  const dialog = $('replay');
+  if (dialog.querySelector('video').getAttribute('src') === href) {
+    if (dialog.open) dialog.close();
+    resetReplay();
+  }
+  URL.revokeObjectURL(href);
+  clips.delete(id);
+}
+
+function clearClips() {
+  clipScope.abort();
+  clipScope = new AbortController();
+  autoClip?.abort();
+  lastAutoClipAt = -Infinity;
+  for (const id of clips.keys()) removeClip(id);
+}
+
+function saveClip(row, blob) {
+  while (clips.size >= 20) removeClip(clips.keys().next().value);
+  clips.set(row.id, URL.createObjectURL(blob));
+  renderEvents();
+}
+
+function recordClip(stream, options, duration, signal, updateCountdown) {
+  const recorder = new MediaRecorder(stream, options);
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let failure;
+    const stop = () => { if (recorder.state === 'recording') recorder.stop(); };
+    const abort = () => { chunks.length = 0; stop(); };
     recorder.ondataavailable = ({ data }) => {
+      if (signal.aborted || failure || !data.size) return;
       total += data.size;
-      if (total <= 2_500_000 && data.size) chunks.push(data);
+      if (total <= 2_500_000) chunks.push(data);
+      else abort();
     };
-    recorder.onerror = () => {
-      total = Infinity;
-      message('Không thể ghi đoạn hình.');
-    };
+    recorder.onerror = event => { failure = event.error ?? new Error('Không thể ghi đoạn hình.'); };
     recorder.onstop = () => {
       clearTimeout(timer);
       clearInterval(tick);
+      signal.removeEventListener('abort', abort);
       capturing = null;
-      setBtnText($('record'), 'Ghi 8 giây');
-      if (total > 2_500_000 || !chunks.length || generation !== recordingGeneration) return renderStatus();
-      while (clips.size >= 5) {
-        const id = clips.keys().next().value;
-        URL.revokeObjectURL(clips.get(id));
-        clips.delete(id);
-      }
-      const row = journal.add('clip', { position });
-      clips.set(row.id, URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType })));
-      renderEvents();
       renderStatus();
+      if (failure) reject(failure);
+      else resolve(signal.aborted || !chunks.length ? null : new Blob(chunks, { type: recorder.mimeType }));
     };
     recorder.start(500);
+    capturing = recorder;
+    const timer = setTimeout(stop, duration);
     const startedAt = performance.now();
-    tick = setInterval(() => {
-      const left = Math.max(1, Math.ceil(8 - (performance.now() - startedAt) / 1000));
-      if (capturing === recorder) setBtnText($('record'), `Đang ghi · ${left} giây`);
+    const tick = updateCountdown && setInterval(() => {
+      updateCountdown(Math.max(1, Math.ceil((duration - (performance.now() - startedAt)) / 1000)));
     }, 250);
-    setBtnText($('record'), 'Đang ghi · 8 giây');
+    signal.addEventListener('abort', abort, { once: true });
     renderStatus();
+  });
+}
+
+async function beginRecord() {
+  if (!remote || capturing) return;
+  const position = fileURL ? video.currentTime : null;
+  const recordingGeneration = generation;
+  const { signal } = clipScope;
+  const countdown = left => setBtnText($('record'), `Đang ghi · ${left} giây`);
+  try {
+    const stream = new MediaStream(remote.getVideoTracks());
+    countdown(8);
+    const blob = await recordClip(stream, { videoBitsPerSecond: 1_200_000 }, 8_000, signal, countdown);
+    if (blob && !signal.aborted && generation === recordingGeneration) saveClip(journal.add('clip', { position }), blob);
   } catch {
-    capturing = null;
-    message('Trình duyệt không thể tạo đoạn xem lại.');
+    if (!signal.aborted) message('Trình duyệt không thể tạo đoạn xem lại.');
+  } finally {
+    setBtnText($('record'), 'Ghi 8 giây');
+  }
+}
+
+async function autoCaptureEventClip(row) {
+  if (fileURL || role !== 'watch' || lastState !== 'live' || !$('auto-clip')?.checked
+    || autoClip || performance.now() - lastAutoClipAt < 6_000) return;
+  if (!rtspActive && (!peer || !remote || typeof MediaRecorder === 'undefined' || capturing)) return;
+
+  autoClip = new AbortController();
+  const { signal } = autoClip;
+  try {
+    let blob;
+    if (rtspActive) {
+      const reply = await fetch('/api/rtsp/clip', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ postMs: 3000 }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]), cache: 'no-store', redirect: 'error',
+      });
+      if (!reply.ok || reply.headers.get('Content-Type') !== 'video/mp4') return;
+      blob = await reply.blob();
+    } else {
+      blob = await recordClip(new MediaStream(remote.getTracks()), {
+        mimeType: 'video/webm', videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000,
+      }, 5_000, signal);
+    }
+    if (blob?.size && !signal.aborted && journal.rows.includes(row)) saveClip(row, blob);
+  } catch {
+    // An unavailable clip does not interrupt live viewing or the journal.
+  } finally {
+    if (!signal.aborted) lastAutoClipAt = performance.now();
+    autoClip = null;
   }
 }
 
@@ -1263,8 +1338,7 @@ $('clear').addEventListener('click', () => {
   journal.clear();
   if (review) review.events.length = 0;
   $('export-marks').hidden = true;
-  for (const href of clips.values()) URL.revokeObjectURL(href);
-  clips.clear();
+  clearClips();
   renderEvents();
 });
 $('mute').addEventListener('click', () => {
@@ -1290,12 +1364,7 @@ $('fullscreen').addEventListener('click', async () => {
     else announce('Thiết bị chưa hỗ trợ toàn màn hình.');
   } catch { announce('Thiết bị chưa mở được toàn màn hình.'); }
 });
-$('replay').addEventListener('close', () => {
-  const player = $('replay').querySelector('video');
-  player.pause();
-  player.removeAttribute('src');
-  player.load();
-});
+$('replay').addEventListener('close', () => { if (!$('replay').open) resetReplay(); });
 viewport.addEventListener('click', event => {
   if (!selecting && inspectAi && pose && lastState === 'live') {
     const pt = localPoint(event);
@@ -1404,8 +1473,14 @@ $('night-check').addEventListener('change', () => applyTheme($('night-check').ch
 try {
   $('chime-alert').checked = localStorage.getItem('kobi-chime') === '1';
   $('show-scores').checked = localStorage.getItem('kobi-show-scores') === '1';
+  $('auto-clip').checked = localStorage.getItem('kobi-auto-clip') !== '0';
 } catch {}
 $('chime-alert').addEventListener('change', () => { try { localStorage.setItem('kobi-chime', $('chime-alert').checked ? '1' : '0'); } catch {} });
+$('auto-clip').addEventListener('change', () => {
+  const { checked } = $('auto-clip');
+  if (!checked) autoClip?.abort();
+  try { localStorage.setItem('kobi-auto-clip', checked ? '1' : '0'); } catch {}
+});
 $('show-scores').addEventListener('change', () => {
   try { localStorage.setItem('kobi-show-scores', $('show-scores').checked ? '1' : '0'); } catch {}
   renderEvents();
@@ -1492,7 +1567,11 @@ document.addEventListener('visibilitychange', () => {
       && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
   renderStatus();
 });
-window.addEventListener('pagehide', () => { void closeSession(); });
+window.addEventListener('pagehide', event => {
+  clearClips();
+  if (event.persisted) renderEvents();
+  void closeSession();
+});
 setInterval(renderStatus, 250);
 setInterval(async () => {
   if (!config?.localViewer || (!peer && !rtspActive)) return;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as tcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -296,6 +297,149 @@ test('RTSP camera bridge enforces PC loopback, same-origin and private LAN IPv4 
   assert.equal((await fetch(vUrl + '/api/rtsp/stop', {
     method: 'POST', headers: { Origin: vUrl },
   })).status, 204);
+});
+
+test('RTSP clip requires a loopback viewer, same origin and an initialized stream', async t => {
+  const plain = makeServer();
+  const viewer = makeServer({ localViewer: true });
+  for (const server of [plain, viewer]) {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+  }
+  const base = `http://127.0.0.1:${viewer.address().port}`;
+  const clip = headers => fetch(base + '/api/rtsp/clip', { method: 'POST', headers });
+  assert.equal((await fetch(`http://127.0.0.1:${plain.address().port}/api/rtsp/clip`, { method: 'POST' })).status, 403);
+  assert.equal((await clip()).status, 403);
+  assert.equal((await clip({ Origin: 'https://example.test' })).status, 403);
+  assert.equal((await clip({ Origin: base })).status, 404);
+  viewer.prependOnceListener('request', request => {
+    Object.defineProperty(request.socket, 'remoteAddress', { value: '192.168.1.20' });
+  });
+  assert.equal((await clip({ Origin: base, Connection: 'close' })).status, 403);
+});
+
+test('RTSP clips preserve the live stream, bound collection, and release pending requests', { timeout: 15_000 }, async t => {
+  function box(type, ...payloads) {
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(8 + payloads.reduce((size, part) => size + part.length, 0));
+    header.write(type, 4);
+    return Buffer.concat([header, ...payloads]);
+  }
+  const makeFragment = (time, sample, keyframe = false, sampleBytes = 1) => {
+    const tfhd = Buffer.alloc(8);
+    tfhd.writeUInt32BE(1, 4);
+    const tfdt = Buffer.alloc(12);
+    tfdt[0] = 1;
+    tfdt.writeBigUInt64BE(time, 4);
+    const trun = Buffer.alloc(12);
+    trun[3] = 4; // first_sample_flags_present
+    trun.writeUInt32BE(1, 4);
+    trun.writeUInt32BE(keyframe ? 0x02000000 : 0x01010000, 8);
+    return Buffer.concat([box('moof', box('traf', box('tfhd', tfhd), box('tfdt', tfdt), box('trun', trun))),
+      box('mdat', Buffer.alloc(sampleBytes, sample))]);
+  };
+  const init = Buffer.concat([box('ftyp', Buffer.from('isom')), box('moov')]);
+  const time = 5_184_000_000n;
+  const pre = [makeFragment(time - 27_000n, 1, true), makeFragment(time - 18_000n, 2, true),
+    makeFragment(time - 9_000n, 3, true), makeFragment(time, 4, true), makeFragment(time + 9_000n, 5)];
+  const post = makeFragment(time + 18_000n, 6);
+  const control = tcpServer();
+  await new Promise(resolve => control.listen(0, '127.0.0.1', resolve));
+  const connected = once(control, 'connection');
+  const dir = mkdtempSync(join(tmpdir(), 'kobi-rtsp-clip-'));
+  const rtspScript = join(dir, 'bridge.cjs');
+  writeFileSync(rtspScript, `
+    process.stdin.resume();
+    process.stdin.on('end', () => {
+      require('node:net').connect(${control.address().port}, '127.0.0.1').pipe(process.stdout);
+      process.stderr.write('{"ready":true}\\n');
+    });`);
+  const server = makeServer({ localViewer: true, rtspScript, rtspPython: process.execPath });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => control.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = (path, data, signal) => fetch(base + '/api/rtsp/' + path, {
+    method: 'POST', headers: { Origin: base, ...(data && { 'Content-Type': 'application/json' }) },
+    body: data ? JSON.stringify(data) : undefined, signal,
+  });
+  assert.equal((await request('start', { ip: '192.168.1.18' })).status, 200);
+  const [bridge] = await connected;
+  bridge.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+  assert.equal((await request('clip')).status, 404);
+  const live = await (await fetch(base + '/api/rtsp/stream')).body.getReader();
+  async function readLive(expected) {
+    const chunks = [];
+    for (let size = 0; size < expected.length;) {
+      const { value, done } = await live.read();
+      assert.equal(done, false);
+      chunks.push(Buffer.from(value));
+      size += value.length;
+    }
+    assert.deepEqual(Buffer.concat(chunks), expected);
+  }
+  bridge.write(Buffer.concat([init, ...pre]));
+  await readLive(Buffer.concat([init, ...pre]));
+
+  function capture(postMs, afterStart, signal) {
+    server.prependOnceListener('request', (req, res) => req.once('end', () => setImmediate(afterStart, res)));
+    return request('clip', { postMs }, signal);
+  }
+  await t.test('rebases the last two GOPs plus post-roll and leaves the live timestamps intact', async () => {
+    const response = await capture(750, () => bridge.write(post));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'video/mp4');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.concat([init,
+      makeFragment(0n, 3, true), makeFragment(9_000n, 4, true), makeFragment(18_000n, 5), makeFragment(27_000n, 6)]));
+    await readLive(post);
+  });
+  await live.cancel();
+
+  await t.test('an aborted request releases the capture slot', async () => {
+    const controller = new AbortController();
+    const closed = Promise.withResolvers();
+    const response = capture(5000, res => {
+      res.once('close', closed.resolve);
+      controller.abort();
+    }, controller.signal);
+    await assert.rejects(response, { name: 'AbortError' });
+    await closed.promise;
+    const next = await request('clip', { postMs: 0 });
+    assert.equal(next.status, 200);
+    await next.arrayBuffer();
+  });
+
+  await t.test('stays under 10 MiB and evicts old GOPs from the 8 MiB ring', async () => {
+    const size = 5 * 1024 * 1024;
+    const response = await capture(5000, () => bridge.write(Buffer.concat([
+      makeFragment(time + 27_000n, 7, true, size),
+      makeFragment(time + 36_000n, 8, true, size),
+    ])), AbortSignal.timeout(2500));
+    assert.equal(response.status, 200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.ok(bytes.length < 10 * 1024 * 1024);
+    assert.equal(bytes.at(-1), 7);
+
+    const next = await request('clip', { postMs: -1 });
+    assert.equal(next.status, 200);
+    assert.deepEqual(Buffer.from(await next.arrayBuffer()), Buffer.concat([init, makeFragment(0n, 8, true, size)]));
+  });
+
+  await t.test('returns collected frames promptly when the RTSP session stops', async () => {
+    const stop = Promise.withResolvers();
+    const response = await capture(5000, () => stop.resolve(request('stop')), AbortSignal.timeout(2500));
+    assert.equal((await stop.promise).status, 204);
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.concat([
+      init, makeFragment(0n, 8, true, 5 * 1024 * 1024),
+    ]));
+    assert.equal((await request('clip')).status, 404);
+  });
 });
 
 test('RTSP head analysis requires the loopback viewer, same origin, an active bridge and a worker', async t => {

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ModelWorker, pcmBytes, poseBytes, beatsBytes, faceBytes } from './lib/cry-classifier.mjs';
 import { HeadPoseWorker } from './lib/head-worker.mjs';
 import { HubBridge } from './lib/hub.mjs';
+import { mp4Children, rebaseClipFragments } from './lib/mp4-clip.mjs';
 import { SessionError, Sessions } from './lib/sessions.mjs';
 
 const assets = new Map([
@@ -46,15 +47,9 @@ const identifier = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{43,86}$/;
 const isID = value => typeof value === 'string' && identifier.test(value);
 const rtspGopLimit = 4 * 1024 * 1024;
-
-function* mp4Children(box) {
-  for (let start = 8; start + 8 <= box.length;) {
-    const end = start + box.readUInt32BE(start);
-    if (end < start + 8 || end > box.length) return;
-    yield [box.toString('ascii', start + 4, start + 8), box.subarray(start, end)];
-    start = end;
-  }
-}
+const rtspRingLimit = 8 * 1024 * 1024;
+const clipPreLimit = 6 * 1024 * 1024;
+const clipLimit = 10 * 1024 * 1024;
 
 function startsWithVideoKeyframe(moof) {
   for (const [type, traf] of mp4Children(moof)) {
@@ -96,6 +91,47 @@ function writeRtsp(client, bytes) {
   }
   res.write(bytes);
   return true;
+}
+
+function bufferRtspFragment(ringGops, frag, keyframe) {
+  if (keyframe) ringGops.push({ frags: [], bytes: 0 });
+  const gop = ringGops.at(-1);
+  if (!gop) return;
+  gop.frags.push(frag);
+  gop.bytes += frag.length;
+  let bytes = ringGops.reduce((sum, entry) => sum + entry.bytes, 0);
+  // Drop whole GOPs so all retained history still starts on a keyframe.
+  while (ringGops.length > 3 || bytes > rtspRingLimit) bytes -= ringGops.shift().bytes;
+}
+
+function collectRtspClip(session, response, postMs) {
+  const { initSegment, ringGops } = session;
+  const latest = ringGops.at(-1);
+  if (!latest || latest.bytes > clipPreLimit || initSegment.length + latest.bytes > clipLimit) {
+    throw new SessionError(404, 'Chưa có đoạn hình bắt đầu tại khung hình khóa.');
+  }
+  const gops = ringGops.slice(-2);
+  let bytes = initSegment.length + gops.reduce((sum, gop) => sum + gop.bytes, 0);
+  if (bytes - initSegment.length > clipPreLimit || bytes > clipLimit) bytes -= gops.shift().bytes;
+  const collected = gops.flatMap(gop => gop.frags);
+  if (postMs === 0 || bytes === clipLimit) return collected;
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      session.clipWaiters.delete(collect);
+      response.off('close', finish);
+      resolve(collected);
+    };
+    const collect = frag => {
+      if (!frag || bytes + frag.length > clipLimit) return finish();
+      collected.push(frag);
+      bytes += frag.length;
+      if (bytes === clipLimit) finish();
+    };
+    const timer = setTimeout(finish, postMs);
+    response.once('close', finish);
+    session.clipWaiters.add(collect);
+  });
 }
 
 function sameToken(expected, actual) {
@@ -330,9 +366,12 @@ export function makeServer({
   const liveWorkers = new Map(models.map(([, live, ...spec]) => ['/api/' + live, spec]));
   const rtspAvailable = Boolean(localViewer && rtspPython && existsSync(rtspScript));
   let rtsp = null;
+  let clipBusy = false;
   const stopRtsp = (old = rtsp) => {
     if (!old || old !== rtsp) return;
     rtsp = null;
+    for (const collect of old.clipWaiters) collect();
+    old.ringGops.length = 0;
     for (const client of old.clients) { try { client.res.end(); } catch {} }
     old.clients.clear();
     try { old.child.kill(); } catch {}
@@ -405,15 +444,40 @@ export function makeServer({
           session.clients.add(client);
           response.once('close', () => session.clients.delete(client));
           if (session.initSegment && writeRtsp(client, session.initSegment)) {
-            for (const frag of session.gopFrags) {
-              if (!writeRtsp(client, frag)) return;
+            const gop = session.ringGops.at(-1);
+            if (gop && gop.bytes <= rtspGopLimit) {
+              for (const frag of gop.frags) {
+                if (!writeRtsp(client, frag)) return;
+              }
+              client.synced = true;
             }
-            client.synced = session.gopFrags.length > 0;
           }
           return;
         }
         if (request.method !== 'POST') throw new SessionError(405, 'Phương thức không hợp lệ.');
         if (origin !== `http://${authority}`) throw new SessionError(403, 'Yêu cầu cần đến từ KoBi trên PC.');
+        if (url.pathname === '/api/rtsp/clip') {
+          if (!['127.0.0.1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) {
+            throw new SessionError(403, 'Chỉ trạm PC cục bộ hỗ trợ Camera IP RTSP.');
+          }
+          const session = rtsp;
+          if (!session?.initSegment) throw new SessionError(404, 'Camera IP chưa hoạt động.');
+          const hasBody = Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding'];
+          const { postMs = 3000 } = hasBody ? await readBody(request) : {};
+          if (rtsp !== session) throw new SessionError(404, 'Camera IP chưa hoạt động.');
+          if (response.destroyed) return;
+          if (clipBusy) throw new SessionError(429, 'Đang chuẩn bị đoạn xem lại.');
+          const waitMs = Number.isFinite(postMs) ? Math.min(5000, Math.max(0, postMs)) : 3000;
+          request.socket?.setTimeout(0);
+          clipBusy = true;
+          response.once('close', () => { clipBusy = false; });
+          const collected = await collectRtspClip(session, response, waitMs);
+          if (response.destroyed) return;
+          const clip = rebaseClipFragments(session.initSegment, collected);
+          response.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': clip.length });
+          response.end(clip);
+          return;
+        }
         if (url.pathname === '/api/rtsp/stop') {
           stopRtsp();
           reply(response, 204);
@@ -429,8 +493,8 @@ export function makeServer({
           stopRtsp();
           const child = spawn(rtspPython, [rtspScript], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
           const session = {
-            child, initBoxes: [], initSegment: null, pendingMoof: null, gopFrags: [], gopBytes: 0,
-            buf: Buffer.alloc(0), clients: new Set(),
+            child, initBoxes: [], initSegment: null, pendingMoof: null, ringGops: [],
+            buf: Buffer.alloc(0), clients: new Set(), clipWaiters: new Set(),
           };
           rtsp = session;
           const emitBox = (type, box) => {
@@ -453,14 +517,8 @@ export function makeServer({
               const { box: moof, keyframe } = session.pendingMoof;
               const frag = Buffer.concat([moof, box]);
               session.pendingMoof = null;
-              if (keyframe || session.gopBytes + frag.length > rtspGopLimit) {
-                session.gopFrags = [];
-                session.gopBytes = 0;
-              }
-              if (frag.length <= rtspGopLimit && (keyframe || session.gopFrags.length)) {
-                session.gopFrags.push(frag);
-                session.gopBytes += frag.length;
-              }
+              bufferRtspFragment(session.ringGops, frag, keyframe);
+              for (const collect of session.clipWaiters) collect(frag);
               for (const c of session.clients) {
                 if ((keyframe || c.synced) && writeRtsp(c, frag)) c.synced = true;
               }
