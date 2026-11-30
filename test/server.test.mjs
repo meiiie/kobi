@@ -230,7 +230,7 @@ test('PC hub publishes AI state/events, relays media to companion watch, and rec
   assert.ok(phoneJoin.call);
 });
 
-test('hub keeps newest events when an evicted event is republished', () => {
+test('hub ignores feedback for events it no longer holds', () => {
   const hub = new HubBridge();
   for (let i = 0; i < 60; i++) hub.publishEvent({ id: 'e' + i, at: 1000 + i, kind: 'motion' });
   assert.equal(hub.publishEvent({ id: 'old', at: 10, kind: 'motion', feedback: 'correct' }), null);
