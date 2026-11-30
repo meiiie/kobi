@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EventJournal } from '../web/events.mjs';
+import { EventJournal, summarizeEvents } from '../web/events.mjs';
 import { CryEpisodes, CrySourceAttribution, LiveMonitor, MotionDetector, SustainedCry } from '../web/monitor.mjs';
 import { FaceVisibility, visibleFaces, visibleJoints } from '../web/pose.mjs';
 
@@ -61,6 +61,17 @@ test('dark frames cannot establish motion and multiple samples emit one event', 
   assert.equal(motion.sample(two).began, false);
 });
 
+test('motion ignores uniform brightness shifts and still detects local changes', () => {
+  const motion = new MotionDetector();
+  const original = Uint8Array.from({ length: 48 * 27 }, (_, i) => i % 2 ? 60 : 120);
+  const brighter = original.map(value => value + 35);
+  const moved = original.map((value, i) => i < original.length / 4 ? 180 - value : value);
+  assert.deepEqual([original, brighter, original, moved, original].map(frame => motion.sample(frame)), [
+    { clear: true, began: false }, { clear: true, began: false }, { clear: true, began: false },
+    { clear: true, began: false }, { clear: true, began: true },
+  ]);
+});
+
 test('cry score fixture rearms only after consecutive quiet intervals', () => {
   const gate = new CryEpisodes();
   const fixture = [0.09, 0.10, 0.4, ...Array(8).fill(0.04), 0.2];
@@ -96,6 +107,28 @@ test('only observed events survive migration from the old journal', () => {
   const restored = new EventJournal(storage);
   assert.equal(restored.rows[0].position, 2.5);
   assert.deepEqual(restored.rows.slice(1).map(row => row.id), ['camera']);
+});
+
+test('journal retains cries and picture loss ahead of older motion and dim events', () => {
+  let raw;
+  let now = Date.UTC(2026, 10, 18);
+  const storage = { getItem: () => raw, setItem: (_, value) => { raw = value; } };
+  const journal = new EventJournal(storage, () => now++);
+  const cry = journal.add('crySustained');
+  const lost = journal.add('lost');
+  journal.add('dim');
+  const motions = Array.from({ length: 520 }, () => journal.add('motion'));
+  const restored = new EventJournal(storage, () => now);
+  assert.equal(restored.rows.length, 500);
+  assert.deepEqual(restored.rows.slice(-2), [lost, cry]);
+  assert.ok(restored.rows.slice(0, 498).every((row, i) => row.id === motions.at(-1 - i).id));
+});
+
+test('journal summary counts both cry kinds and only the start of each outage or loss of face', () => {
+  const rows = ['cry', 'crySustained', 'motion', 'motion', 'motion', 'lost', 'lost', 'restored',
+    'dim', 'faceLost', 'faceRecovered', 'clip', 'side'].map(kind => ({ kind }));
+  assert.deepEqual(summarizeEvents(rows), { total: 13, cries: 2, motions: 3, outages: 2, faceEvents: 1 });
+  assert.deepEqual(summarizeEvents([]), { total: 0, cries: 0, motions: 0, outages: 0, faceEvents: 0 });
 });
 
 test('letterboxed keypoints map to video coordinates and weak torso evidence clears the overlay', () => {

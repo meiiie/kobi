@@ -42,6 +42,7 @@ export class LiveMonitor {
 export class MotionDetector {
   reset() {
     this.previous = null;
+    this.previousMean = 0;
     this.active = false;
     this.high = 0;
     this.low = 0;
@@ -54,22 +55,29 @@ export class MotionDetector {
     let brightness = 0;
     let minimum = 255;
     let maximum = 0;
-    let changed = 0;
     for (let i = 0; i < luma.length; i += 1) {
       const value = luma[i];
       brightness += value;
       minimum = Math.min(minimum, value);
       maximum = Math.max(maximum, value);
-      if (this.previous && Math.abs(value - this.previous[i]) >= 25) changed += 1;
     }
-    const clear = luma.length > 0 && brightness / luma.length >= 22 && maximum - minimum >= 16;
+    const mean = brightness / luma.length;
+    const clear = luma.length > 0 && mean >= 22 && maximum - minimum >= 16;
     if (!clear) {
       this.reset();
       return { clear, began: false };
     }
+    let changed = 0;
+    if (this.previous) {
+      const shift = mean - this.previousMean;
+      for (let i = 0; i < luma.length; i += 1) {
+        if (Math.abs((luma[i] - this.previous[i]) - shift) >= 25) changed += 1;
+      }
+    }
     this.ratio = changed / luma.length;
     const motion = this.ratio >= 0.12;
     this.previous = luma;
+    this.previousMean = mean;
     this.high = motion ? Math.min(this.high + 1, 2) : 0;
     this.low = motion ? 0 : Math.min(this.low + 1, 5);
     if (this.low >= 5) this.active = false;

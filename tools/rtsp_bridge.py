@@ -21,7 +21,7 @@ DEFAULT_PATHS = (
 )
 VIDEO_TIME_BASE = Fraction(1, 90000)
 AUDIO_TIME_BASE = Fraction(1, 48000)
-RECONNECT_DELAYS = (0.5, 1, 2, 3, 4)
+RECONNECT_DELAYS = (0.5, 1, 2, 3, 5, 5, 8, 10, 15, 15, 20, 20)
 
 
 class SourceError(Exception):

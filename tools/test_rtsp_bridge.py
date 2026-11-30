@@ -232,6 +232,7 @@ class RtspBridgeTests(TestCase):
 
     def test_reconnect_keeps_one_muxer_and_monotonic_timestamps(self):
         output = BytesIO()
+        delays = [0.5, 1, 2, 3, 5, 5, 8, 10, 15, 15, 20, 20]
         with TemporaryDirectory() as directory:
             path = Path(directory) / "restart.mp4"
             make_clip(path, "libx264", list(range(0, 1200, 40)), audio_codec="aac")
@@ -244,18 +245,22 @@ class RtspBridgeTests(TestCase):
                 return SimpleNamespace(streams=container.streams, demux=demux, close=container.close)
 
             with (
+                av.open(str(path)) as initial,
+                av.open(str(path)) as resumed,
                 patch.object(rtsp_bridge.sys, "stdout", SimpleNamespace(buffer=output)),
                 patch.object(rtsp_bridge, "emit_status") as ready,
                 patch.object(rtsp_bridge, "sleep") as sleep,
                 patch.object(rtsp_bridge, "open_source", side_effect=[
-                    (disconnect_after_packets(av.open(str(path))), "/sample"), (av.open(str(path)), "/sample"),
-                    *[RuntimeError("simulated disconnect")] * 5,
+                    (disconnect_after_packets(initial), "/sample"),
+                    *[RuntimeError("simulated disconnect")] * (len(delays) - 1),
+                    (resumed, "/sample"),
+                    *[RuntimeError("simulated disconnect")] * len(delays),
                 ]) as source,
             ):
                 rtsp_bridge.stream_camera({})
             self.check_aac_copy(path, output.getvalue(), repeats=2)
-        self.assertEqual(source.call_count, 7)
-        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.5, 0.5, 1, 2, 3, 4])
+        self.assertEqual(source.call_count, 1 + 2 * len(delays))
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], delays * 2)
         ready.assert_called_once()
         self.assertEqual(ready.call_args.args[0]["audio"], "aac-copy")
         data = output.getvalue()

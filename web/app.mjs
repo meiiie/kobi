@@ -1,4 +1,4 @@
-import { EventJournal, crySourceNames, eventNames, feedbackNames, observerLabels } from './events.mjs';
+import { EventJournal, crySourceNames, eventNames, feedbackNames, observerLabels, summarizeEvents } from './events.mjs';
 import { validRoi, VideoPose } from './pose.mjs';
 import { CryAudio } from './cry-audio.mjs';
 import { CryEpisodes, CrySourceAttribution, LiveMonitor, MotionDetector, SustainedCry } from './monitor.mjs';
@@ -248,20 +248,25 @@ const detectionKinds = new Set(['motion', 'dim', 'cry', 'crySustained', 'faceLos
 const groupable = new Set(['motion', 'dim', 'cry', 'faceLost', 'faceRecovered']);
 let renderedEvents = new Set(journal.rows.map(row => row.id));
 
+function filteredJournalRows(type = $('filter').value, date = $('day').value) {
+  const selected = date && new Date(date + 'T00:00:00').toDateString();
+  return journal.rows.filter(row => (!type || type === row.kind)
+    && (!selected || new Date(row.at).toDateString() === selected));
+}
+
 function renderEvents() {
   const type = $('filter').value;
   const date = $('day').value;
-  const hasFilter = Boolean(type || date);
-  $('filter-toggle')?.classList.toggle('has-filter', hasFilter);
-  const rows = journal.rows.filter(row => {
-    if (type && type !== row.kind) return false;
-    if (!date) return true;
-    const selected = new Date(date + 'T00:00:00');
-    return new Date(row.at).toDateString() === selected.toDateString();
-  });
+  $('filter-toggle')?.classList.toggle('has-filter', Boolean(type || date));
+  const rows = filteredJournalRows(type, date);
+  const { total, cries, motions, outages, faceEvents } = summarizeEvents(rows);
+  const summary = $('journal-summary');
+  summary.textContent = `Khóc: ${cries} · Chuyển động: ${motions} · Mất hình: ${outages} · Mất dấu mặt: ${faceEvents}`;
+  summary.hidden = !journal.rows.length;
+  $('export-journal').hidden = !total;
   const countEl = $('event-count');
   if (countEl) {
-    countEl.textContent = String(rows.length);
+    countEl.textContent = String(total);
     countEl.hidden = journal.rows.length === 0;
   }
   $('journal-empty').hidden = Boolean(rows.length);
@@ -663,24 +668,28 @@ async function openSession(event) {
 }
 
 let screenLock = null;
-let screenPending = false;
+let screenPending = null;
 async function holdScreen() {
-  if (role !== 'source' || !peer || document.hidden || screenLock || screenPending || !navigator.wakeLock) return;
   const owner = generation;
-  screenPending = true;
+  if (!(source || rtspActive || peer) || document.hidden || (screenLock && !screenLock.released)
+      || screenPending === owner || !navigator.wakeLock) return;
+  screenPending = owner;
   try {
     const lock = await navigator.wakeLock.request('screen');
-    if (owner !== generation || !peer) return void lock.release().catch(() => {});
+    if (owner !== generation || document.hidden || !(source || rtspActive || peer)) {
+      return void lock.release().catch(() => {});
+    }
     screenLock = lock;
     lock.addEventListener('release', () => { if (screenLock === lock) screenLock = null; });
   } catch {} finally {
-    screenPending = false;
+    if (screenPending === owner) screenPending = null;
   }
 }
 
 async function closeSession(keepStats = false) {
   const closing = ++generation;
   screenLock?.release().catch(() => {});
+  screenLock = null;
   const previousPeer = peer;
   const previousFile = fileURL;
   const previousRtspPlayer = rtspPlayer;
@@ -1043,6 +1052,7 @@ async function openRtsp(event) {
     $('rtsp-pass').value = '';
     try { localStorage.setItem('kobi-rtsp-ip', ip); localStorage.setItem('kobi-rtsp-user', user); } catch {}
     rtspActive = true;
+    void holdScreen();
     rtspIp = ip;
     try { region = validRoi(JSON.parse(localStorage.getItem('kobi-rtsp-roi:' + ip))); } catch {}
     if (region) setBtnText($('roi'), 'Đổi vùng');
@@ -1184,14 +1194,18 @@ $('mark-observation').addEventListener('click', () => {
   if (!fileURL || $('mark-observation').disabled) return;
   addEvent($('observation').value);
 });
-$('export-marks').addEventListener('click', () => {
-  if (!review?.events.length) return;
+function downloadJson(data, filename) {
   const link = document.createElement('a');
-  const url = URL.createObjectURL(new Blob([JSON.stringify(review, null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   link.href = url;
-  link.download = 'KoBi-nhat-ky-video.json';
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$('export-marks').addEventListener('click', () => {
+  if (!review?.events.length) return;
+  downloadJson(review, 'KoBi-nhat-ky-video.json');
 });
 
 for (const [kind, label] of Object.entries(eventNames)) $('filter').append(new Option(label, kind));
@@ -1207,6 +1221,24 @@ try {
 $('disconnect').addEventListener('click', () => { void closeSession(); });
 $('filter').addEventListener('change', renderEvents);
 $('day').addEventListener('change', renderEvents);
+$('export-journal').addEventListener('click', () => {
+  const rows = filteredJournalRows();
+  if (!rows.length) return;
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  const date = `${now.getFullYear()}-${month}-${day}`;
+  const events = rows.map(row => ({
+    id: row.id, at: row.at, kind: row.kind,
+    position: Number.isFinite(row.position) ? row.position : null,
+    score: Number.isFinite(row.score) ? row.score : null,
+    feedback: typeof row.feedback === 'string' && Object.hasOwn(feedbackNames, row.feedback) ? row.feedback : null,
+    ...(typeof row.source === 'string' && Object.hasOwn(crySourceNames, row.source) ? { source: row.source } : {}),
+    ...(row.hub === true ? { hub: true } : {}),
+  }));
+  const data = { schema: 1, exportedAt: now.toISOString(), summary: summarizeEvents(rows), events };
+  downloadJson(data, `KoBi-nhat-ky-${date}.json`);
+});
 $('filter-toggle').addEventListener('click', () => {
   const open = $('filter-bar').hidden;
   $('filter-bar').hidden = !open;

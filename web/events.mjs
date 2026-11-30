@@ -24,8 +24,22 @@ export const crySourceNames = {
   unknown: 'Chưa rõ nguồn phát',
 };
 const storageKey = 'canh-noi-events-v1';
-const maximumRetained = 100;
+const maximumRetained = 500;
 const lifetime = 7 * 24 * 60 * 60 * 1_000;
+
+export function summarizeEvents(rows) {
+  const summary = { total: rows.length, cries: 0, motions: 0, outages: 0, faceEvents: 0 };
+  for (const { kind } of rows) {
+    switch (kind) {
+      case 'cry':
+      case 'crySustained': summary.cries += 1; break;
+      case 'motion': summary.motions += 1; break;
+      case 'lost': summary.outages += 1; break;
+      case 'faceLost': summary.faceEvents += 1; break;
+    }
+  }
+  return summary;
+}
 
 export class EventJournal {
   constructor(storage, now = Date.now) {
@@ -82,7 +96,12 @@ export class EventJournal {
 
   persist() {
     const now = this.now();
-    this.rows = this.rows.filter(row => now - row.at < lifetime).slice(0, maximumRetained);
+    this.rows = this.rows.filter(row => now - row.at < lifetime);
+    for (let i = this.rows.length - 1; i >= 0 && this.rows.length > maximumRetained; i -= 1) {
+      const { kind } = this.rows[i];
+      if (kind === 'motion' || kind === 'dim') this.rows.splice(i, 1);
+    }
+    if (this.rows.length > maximumRetained) this.rows.length = maximumRetained;
     try { this.storage.setItem(storageKey, JSON.stringify(this.rows)); } catch { /* Memory remains usable. */ }
   }
 }
