@@ -803,9 +803,10 @@ async function openRtsp(event) {
   $('connect').disabled = true;
   message();
   try {
+    const acceptHevc = Boolean(window.MediaSource?.isTypeSupported?.('video/mp4; codecs="hvc1.1.6.L120.90, mp4a.40.2"'));
     const res = await fetch('/api/rtsp/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ip, port: 554, user, password }),
+      body: JSON.stringify({ ip, port: 554, user, password, acceptHevc }),
       redirect: 'error',
     });
     const data = await res.json().catch(() => ({}));

@@ -49,13 +49,17 @@ export class Mp4BoxFramer {
   }
 }
 
-export function computeLiveEdgeAction({ currentTime, bufferedEnd, bufferedStart, lag = bufferedEnd - currentTime }) {
+export function computeLiveEdgeAction({
+  currentTime, bufferedEnd, bufferedStart, lag = bufferedEnd - currentTime, currentRate = 1,
+}) {
   if (currentTime < bufferedStart - 0.05) {
     const length = bufferedEnd - bufferedStart;
-    return { seekTo: bufferedStart + (length > 0.05 ? 0.05 : length / 2), playbackRate: 1 };
+    return { seekTo: bufferedStart + Math.min(0.05, length / 2), playbackRate: 1 };
   }
-  if (lag > 1.6) return { seekTo: Math.max(bufferedStart, bufferedEnd - 0.25), playbackRate: 1 };
-  return { seekTo: null, playbackRate: lag > 0.65 ? 1.08 : lag > 0.35 ? 1.03 : 1 };
+  if (lag > 2.4) return { seekTo: Math.max(bufferedStart, bufferedEnd - 0.35), playbackRate: 1 };
+  if (lag > 1.45 || (currentRate >= 1.10 && lag > 0.95)) return { seekTo: null, playbackRate: 1.10 };
+  if (lag > 0.85 || (currentRate > 1 && lag > 0.45)) return { seekTo: null, playbackRate: 1.05 };
+  return { seekTo: null, playbackRate: 1 };
 }
 
 function mediaOperation(target, event, signal, run) {
@@ -100,6 +104,7 @@ export class RtspMsePlayer {
     signal.throwIfAborted();
     const MediaSource = window.MediaSource;
     if (!MediaSource?.isTypeSupported?.(this.#mime)) {
+      if (this.#mime?.includes('hvc1.')) throw new DOMException('Unsupported RTSP HEVC profile', 'NotSupportedError');
       video.src = this.#url;
       return;
     }
@@ -137,6 +142,7 @@ export class RtspMsePlayer {
       }
     } finally {
       clearInterval(this.#timer);
+      this.#controller.abort();
       reader.releaseLock();
     }
   }
@@ -153,6 +159,7 @@ export class RtspMsePlayer {
     const inGap = currentTime < bufferedStart - 0.05;
     const { seekTo, playbackRate } = computeLiveEdgeAction({
       currentTime, bufferedStart, bufferedEnd: inGap ? buffered.end(range) : bufferedEnd, lag,
+      currentRate: video.playbackRate,
     });
     if (seekTo !== null) {
       video.currentTime = inGap ? seekTo : Math.max(buffered.start(buffered.length - 1), seekTo);

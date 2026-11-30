@@ -469,6 +469,7 @@ export function makeServer({
             child.stdin.end(JSON.stringify({
               ip, port: Number(body.port || 554), user: String(body.user ?? 'admin'),
               password: String(body.password ?? ''), path: String(body.path ?? ''),
+              accept_hevc: Boolean(body.acceptHevc),
             }) + '\n');
           });
           if (!status?.ready) {
