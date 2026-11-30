@@ -1,4 +1,4 @@
-import { MultiTracker, projectHeadAxes } from './tracker.mjs';
+import { linkBodyTracks, MultiTracker, projectHeadAxes } from './tracker.mjs';
 
 const size = 192;
 const fullFrame = { x: 0, y: 0, w: 1, h: 1 };
@@ -97,16 +97,16 @@ async function inferPose(scorer, input, signal) {
 const percentage = score => Math.round(score * 100) + '%';
 const signedAngle = angle => (Math.round(angle) > 0 ? '+' : '') + Math.round(angle) + '°';
 
-function drawBox(ctx, [x, y, u, v], text, color, width, height) {
-  ctx.strokeStyle = color;
-  ctx.strokeRect(x * width, y * height, (u - x) * width, (v - y) * height);
-  const textWidth = ctx.measureText(text).width + 8;
-  const left = Math.max(0, Math.min(x * width, width - textWidth));
-  const top = Math.max(0, y * height - 16);
-  ctx.fillStyle = '#0b1220e6';
-  ctx.fillRect(left, top, textWidth, 16);
-  ctx.fillStyle = color;
-  ctx.fillText(text, left + 4, top + 12);
+function placeLabelRect(x, y, w, h, canvasW, canvasH, placed) {
+  if (w > canvasW || h > canvasH) return null;
+  const left = Math.max(0, Math.min(x, canvasW - w));
+  const top = Math.max(0, Math.min(y, canvasH - h));
+  const blockers = placed.filter(rect => left < rect.x + rect.w && left + w > rect.x);
+  const candidates = [top, ...blockers.flatMap(rect => [rect.y - h, rect.y + rect.h])];
+  candidates.sort((a, b) => Math.abs(a - top) - Math.abs(b - top));
+  const free = candidates.find(y => y >= 0 && y + h <= canvasH &&
+    blockers.every(rect => y + h <= rect.y || y >= rect.y + rect.h));
+  return free === undefined ? null : { x: left, y: free, w, h };
 }
 
 function drawAxes(ctx, { box, yaw, pitch, roll }, width, height) {
@@ -150,8 +150,8 @@ export class VideoPose {
     this.useHeadPose = useHeadPose;
     this.usePose = usePose;
     this.face = new FaceVisibility();
-    this.bodyTracker = new MultiTracker();
-    this.headTracker = new MultiTracker();
+    this.headTracker = new MultiTracker({ initScore: 0.42, trackScore: 0.22, minHits: 2, maxMissMs: 8000, coastMs: 1200 });
+    this.bodyTracker = new MultiTracker({ initScore: 0.34, trackScore: 0.20, minHits: 2, maxMissMs: 8000, coastMs: 1200 });
     this.epoch = 0;
     this.ctx = inputCanvas(size);
     this.faceCtx = useFaceDetector ? inputCanvas(640) : null;
@@ -306,17 +306,33 @@ export class VideoPose {
   drawInspection(ctx, frame, head, width, height) {
     const { faceBoxes, detectedJoints, poseMs, faceMs } = frame;
     const faces = faceBoxes ? visibleDetections(faceBoxes.map(box => ({ box })), frame.width * frame.crop.w, frame.height * frame.crop.h) : [];
-    const bodies = head?.bodies ?? [], heads = head?.heads ?? [];
+    const heads = [...(head?.heads ?? [])].sort((a, b) => a.id - b.id);
+    const bodies = linkBodyTracks(heads, head?.bodies ?? []);
     const color = id => trackColors[(id - 1) % trackColors.length];
+    const { width: canvasW, height: canvasH } = ctx.canvas;
+    const offsetX = canvasW * frame.crop.x, offsetY = canvasH * frame.crop.y;
+    const placed = [];
+    const drawBox = ([x, y, u, v], text, color, coasting = false) => {
+      const opacity = coasting ? .65 : 1;
+      ctx.globalAlpha = opacity;
+      ctx.strokeStyle = color;
+      ctx.strokeRect(x * width, y * height, (u - x) * width, (v - y) * height);
+      const rect = placeLabelRect(offsetX + x * width, offsetY + y * height - 16,
+        ctx.measureText(text).width + 8, 16, canvasW, canvasH, placed);
+      if (rect) placed.push({ ...rect, text, color, opacity });
+    };
     ctx.font = '600 11px ui-monospace, monospace';
-    for (const { id, box } of bodies) drawBox(ctx, box, `#${id} Thân ${percentage(box[4])}`, color(id), width, height);
-    for (const { box } of faces) drawBox(ctx, box, `Mặt ${percentage(box[4])}`, '#7dd3fc', width, height);
     for (const track of heads) {
-      const { id, box, yaw, pitch, roll } = track;
-      drawBox(ctx, box, `#${id} Đầu ${percentage(box[4])} Y${signedAngle(yaw)} P${signedAngle(pitch)} R${signedAngle(roll)}`,
-        color(id), width, height);
+      const { id, box, yaw, pitch, roll, coasting } = track;
+      drawBox(box, `#${id} Đầu ${percentage(box[4])} Y${signedAngle(yaw)} P${signedAngle(pitch)} R${signedAngle(roll)}`,
+        color(id), coasting);
       drawAxes(ctx, track, width, height);
     }
+    for (const { personId, box, coasting } of bodies) {
+      drawBox(box, `#${personId} Thân ${percentage(box[4])}`, color(personId), coasting);
+    }
+    for (const { box } of faces) drawBox(box, `Mặt ${percentage(box[4])}`, '#7dd3fc');
+    ctx.globalAlpha = 1;
     const torso = torsoCenter(detectedJoints);
     if (torso) {
       ctx.beginPath();
@@ -324,6 +340,14 @@ export class VideoPose {
       ctx.fillStyle = 'white';
       ctx.fill();
     }
+    for (const { x, y, w, h, text, color, opacity } of placed) {
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = '#0b1220e6';
+      ctx.fillRect(x - offsetX, y - offsetY, w, h);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x - offsetX + 4, y - offsetY + 12);
+    }
+    ctx.globalAlpha = 1;
     this.onTelemetry?.({
       faceCount: faceBoxes ? faces.length : null, faceMs,
       poseJoints: poseMs == null ? null : detectedJoints.filter(Boolean).length, poseMs,

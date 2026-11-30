@@ -37,16 +37,17 @@ def nms_boxes(boxes, limit, iou_threshold=.45):
     selected = []
     while order.size and len(selected) < limit:
         first, rest = order[0], order[1:]
-        selected.append(arr[first].tolist())
+        x1, y1, x2, y2, score = arr[first].tolist()
+        # Keep decimal confidence cutoffs inclusive across the float32/JSON boundary.
+        selected.append([x1, y1, x2, y2, round(score, 7)])
         overlap = np.minimum(coords[first, 2:], coords[rest, 2:]) - np.maximum(coords[first, :2], coords[rest, :2])
         intersection = np.prod(np.maximum(0.0, overlap), axis=1)
         order = rest[intersection <= iou_threshold * (areas[first] + areas[rest] - intersection)]
     return selected
 
 
-def extract_wholebody_detections(raw, body_min=.28, head_min=.25, face_min=.35):
-    def boxes_for_class(label, limit, threshold):
-        scores = raw[:, 4 + label]
+def extract_wholebody_detections(raw, body_min=.20, head_min=.22, face_min=.35):
+    def boxes_for_scores(scores, limit, threshold):
         keep = scores >= threshold
         centers = raw[keep, :2] / FRAME_SIZE
         half = raw[keep, 2:4] / (2 * FRAME_SIZE)
@@ -55,7 +56,11 @@ def extract_wholebody_detections(raw, body_min=.28, head_min=.25, face_min=.35):
         boxes, scores = boxes[valid], scores[keep][valid]
         return nms_boxes([[*b.tolist(), float(s)] for b, s in zip(boxes, scores)], limit)
 
-    return boxes_for_class(0, 8, body_min), boxes_for_class(7, 6, head_min), boxes_for_class(16, 8, face_min)
+    return (
+        boxes_for_scores(raw[:, 4:7].max(axis=1), 8, body_min),
+        boxes_for_scores(raw[:, 11], 6, head_min),
+        boxes_for_scores(raw[:, 20], 8, face_min),
+    )
 
 
 def crop_head_64(rgb, box):
@@ -84,6 +89,8 @@ class HeadPoseModel:
         self.pose.allocate_tensors()
         self.images = self.pose.get_input_details()[0]['index']
         self.outputs = {detail['name']: detail['index'] for detail in self.pose.get_output_details()}
+        self.preferred_k = 0
+        self.frame_index = 0
 
     def head_pose(self, rgb, box):
         self.pose.set_tensor(self.images, crop_head_64(rgb, box))
@@ -107,17 +114,20 @@ class HeadPoseModel:
 
     def score(self, rgb):
         started = perf_counter()
-        bodies, head_boxes, faces = self._detect_view(rgb, 0)
-        # Sleeping babies often lie horizontally (~90 deg); try 90 CCW and 90 CW when upright misses heads.
-        if not head_boxes:
-            for k in (1, 3):
-                rb, rh, rf = self._detect_view(rgb, k)
-                bodies.extend(rb)
-                head_boxes.extend(rh)
-                faces.extend(rf)
-            bodies = nms_boxes(bodies, 8)
-            head_boxes = nms_boxes(head_boxes, 6)
-            faces = nms_boxes(faces, 8)
+        self.frame_index += 1
+        bodies, head_boxes, faces = self._detect_view(rgb, self.preferred_k)
+        if (self.frame_index % 6 == 0 or not any(box[4] >= .35 for box in head_boxes)
+                or not any(box[4] >= .30 for box in bodies)):
+            views = {self.preferred_k: (bodies, head_boxes, faces)}
+            for k in (0, 1, 3):
+                if k != self.preferred_k:
+                    views[k] = self._detect_view(rgb, k)
+            self.preferred_k = max((0, 1, 3), key=lambda k: round(
+                sum(box[4] for boxes in views[k][:2] for box in boxes), 7))
+            bodies, head_boxes, faces = (
+                nms_boxes([box for view in views.values() for box in view[i]], limit)
+                for i, limit in enumerate((8, 6, 8))
+            )
         heads = [self.head_pose(rgb, box) for box in head_boxes]
         return {'bodies': bodies, 'heads': heads, 'faces': faces, 'ms': round((perf_counter() - started) * 1000, 1)}
 

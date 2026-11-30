@@ -33,19 +33,25 @@ test('ROI validation clamps minor overshoot and returns a reusable minimum-size 
 function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
   const draws = [];
   const reads = [];
+  const pills = [];
+  const labels = [];
   function canvas() {
     const surface = {};
     const ctx = {
       canvas: surface,
+      globalAlpha: 1,
       drawImage: (...args) => draws.push({ target: surface, args }),
-      fillRect() {},
+      fillRect(x, y, w, h) {
+        if (this.fillStyle === '#0b1220e6') pills.push({ x, y, w, h });
+      },
       getImageData: (_x, _y, w, h) => {
         reads.push(w);
         return { data: new Uint8ClampedArray(w * h * 4) };
       },
-      translate() {},
+      translate() { pills.length = labels.length = 0; },
       strokeRect() {},
-      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {}, fillText() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
+      fillText(text) { labels.push({ text, color: this.fillStyle, alpha: this.globalAlpha }); },
       measureText: text => ({ width: text.length * 6 }),
     };
     surface.getContext = () => ctx;
@@ -68,7 +74,7 @@ function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
     video.currentTime = seconds;
     return tracker.sample(video, crop);
   };
-  return { video, tracker, sample, draws, reads, requests };
+  return { video, tracker, sample, draws, reads, requests, pills, labels };
 }
 
 for (const [name, width, crop, expected] of [
@@ -142,5 +148,45 @@ test('inspection shares YuNet RGB and leaves observations running while head ana
   assert.equal(stats.at(-1).faceCount, 2);
   tracker.setInspect(false);
   assert.equal(stats.at(-1), null);
+  assert.equal(tracker.overlay.hidden, true);
+});
+
+test('inspection draws non-overlapping pills, shares linked colors and softens coasting tracks', async t => {
+  const { tracker, sample, pills, labels } = poseFixture(t);
+  const stats = [];
+  const head = box => ({ box, yaw: 0, pitch: 0, roll: 0, kappa: [1, 1, 1] });
+  const body = [.1, .25, .27, .65, .34];
+  let detections = { bodies: [body], faces: [], heads: [
+    head([.13, .29, .20, .37, .42]), head([.3, .29, .37, .37, .8]),
+    head([.75, .45, .82, .53, .35]),
+  ] };
+  tracker.useHeadPose = true;
+  tracker.onTelemetry = value => stats.push(value);
+  tracker.scorer.request = kind => {
+    if (kind === 'head') return { head: detections };
+    return kind === 'face' ? { boxes: [] } : { points: [] };
+  };
+  tracker.setInspect(true);
+  const crop = { x: .2, y: .25, w: .5, h: .5 };
+  await sample(0, crop);
+  assert.deepEqual(stats.at(-1).heads.map(({ id }) => id), [1]);
+  await sample(.34, crop);
+  assert.deepEqual(stats.at(-1).heads.map(({ id }) => id), [1, 2]);
+  assert.equal(pills.length, 3);
+  for (const [i, a] of pills.entries()) {
+    assert.ok(a.x + 128 >= 0 && a.x + a.w + 128 <= 640 && a.y + 90 >= 0 && a.y + a.h + 90 <= 360);
+    for (const b of pills.slice(i + 1)) {
+      assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+    }
+  }
+  assert.equal(labels.find(label => label.text.startsWith('#2 Thân')).color,
+    labels.find(label => label.text.startsWith('#2 Đầu')).color);
+
+  detections = { bodies: [], faces: [], heads: [] };
+  await sample(.68, crop);
+  assert.equal(labels.length, 3);
+  assert.ok(labels.every(({ alpha }) => alpha === .65));
+  await sample(1.7, crop);
+  assert.deepEqual(stats.at(-1).heads, []);
   assert.equal(tracker.overlay.hidden, true);
 });

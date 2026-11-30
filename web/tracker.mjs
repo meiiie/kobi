@@ -1,16 +1,19 @@
 const radians = Math.PI / 180;
 const angles = ['yaw', 'pitch', 'roll'];
+const area = ([x, y, u, v]) => (u - x) * (v - y);
 
 function iou(a, b) {
-  const area = box => (box[2] - box[0]) * (box[3] - box[1]);
   const w = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
   const h = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   return w * h / (area(a) + area(b) - w * h);
 }
 
 export class MultiTracker {
-  constructor({ iouMin = 0.2, distMax = 0.25, maxMissMs = 1500, alpha = 0.65 } = {}) {
-    Object.assign(this, { iouMin, distMax, maxMissMs, alpha });
+  constructor({
+    initScore = 0.42, trackScore = 0.22, minHits = 2, maxMissMs = 8000,
+    coastMs = 1200, iouMin = 0.15, distMax = 0.28, alpha = 0.65,
+  } = {}) {
+    Object.assign(this, { initScore, trackScore, minHits, maxMissMs, coastMs, iouMin, distMax, alpha });
     this.reset();
   }
 
@@ -20,51 +23,108 @@ export class MultiTracker {
   }
 
   update(detections, nowMs) {
-    this.tracks = this.tracks.filter(track => nowMs - track.lastSeen <= this.maxMissMs);
-    const pairs = [];
+    this.tracks = this.tracks.filter(track => nowMs - track.lastSeen <= (track.id ? this.maxMissMs : 1200));
+    const confirmed = this.tracks.filter(track => track.id);
+    const tentative = this.tracks.filter(track => !track.id);
+    const high = [], low = [];
     detections.forEach(({ box }, index) => {
-      for (const track of this.tracks) {
-        const last = track.lastBox;
-        const overlap = iou(last, box);
-        const dist = Math.hypot(last[0] + last[2] - box[0] - box[2], last[1] + last[3] - box[1] - box[3]) / 2;
-        if (overlap >= this.iouMin || dist < this.distMax) {
-          pairs.push({ index, track, score: overlap + (dist < this.distMax ? 1 - dist / this.distMax : 0) });
-        }
-      }
+      if (box[4] >= this.initScore) high.push(index);
+      else if (box[4] >= this.trackScore) low.push(index);
     });
-    pairs.sort((a, b) => b.score - a.score);
+
     const matches = new Map();
     const used = new Set();
-    for (const { index, track } of pairs) {
-      if (matches.has(index) || used.has(track)) continue;
-      matches.set(index, track);
-      used.add(track);
-    }
-
-    const blend = (old, value) => (1 - this.alpha) * old + this.alpha * value;
-    return detections.map((detection, index) => {
-      let track = matches.get(index);
-      if (!track) {
-        track = { id: this.nextId++, age: 0, vectors: {} };
-        this.tracks.push(track);
-      }
-      const { box, kappa } = detection;
-      track.box = box.map((value, i) => track.age && i < 4 ? blend(track.box[i], value) : value);
-      track.lastBox = box;
-      track.lastSeen = nowMs;
-      const result = { id: track.id, box: track.box, kappa, age: ++track.age };
-      for (const key of angles) {
-        const angle = detection[key];
-        if (Number.isFinite(angle)) {
-          const value = [Math.cos(angle * radians), Math.sin(angle * radians)];
-          const previous = track.vectors[key];
-          const [cos, sin] = track.vectors[key] = previous ? value.map((v, i) => blend(previous[i], v)) : value;
-          result[key] = Math.atan2(sin, cos) / radians;
+    const associate = (indices, tracks) => {
+      const pairs = [];
+      for (const index of indices) {
+        if (matches.has(index)) continue;
+        const { box } = detections[index];
+        for (const track of tracks) {
+          if (used.has(track)) continue;
+          const last = track.lastBox;
+          const overlap = iou(last, box);
+          const dist = Math.hypot(last[0] + last[2] - box[0] - box[2], last[1] + last[3] - box[1] - box[3]) / 2;
+          if (overlap >= this.iouMin || dist < this.distMax) {
+            pairs.push({ index, track, score: overlap + (dist < this.distMax ? 1 - dist / this.distMax : 0) });
+          }
         }
       }
-      return result;
+      pairs.sort((a, b) => b.score - a.score);
+      for (const { index, track } of pairs) {
+        if (matches.has(index) || used.has(track)) continue;
+        matches.set(index, track);
+        used.add(track);
+      }
+    };
+
+    associate(high, confirmed);
+    associate(low, confirmed);
+    associate(high, tentative);
+
+    for (const [index, track] of matches) this.#observe(track, detections[index], nowMs);
+    for (const index of high) {
+      if (matches.has(index)) continue;
+      const track = { hits: 0, vectors: {} };
+      this.#observe(track, detections[index], nowMs);
+      this.tracks.push(track);
+      matches.set(index, track);
+    }
+
+    const visible = detections.flatMap((_, index) => {
+      const track = matches.get(index);
+      return track?.id ? [track.result] : [];
     });
+    for (const track of confirmed) {
+      if (!used.has(track) && nowMs - track.lastSeen <= this.coastMs) {
+        visible.push({ ...track.result, coasting: true });
+      }
+    }
+    return visible;
   }
+
+  #observe(track, { box, kappa, ...detection }, nowMs) {
+    const blend = (old, value) => (1 - this.alpha) * old + this.alpha * value;
+    const previousBox = track.result?.box;
+    const smoothed = box.map((value, i) => previousBox && i < 4 ? blend(previousBox[i], value) : value);
+    track.lastBox = box;
+    track.lastSeen = nowMs;
+    track.hits++;
+    if (!track.id && (track.hits >= this.minHits || box[4] >= .75)) track.id = this.nextId++;
+    const result = { id: track.id, box: smoothed, yaw: undefined, pitch: undefined, roll: undefined,
+      kappa, age: track.hits, coasting: false };
+    for (const key of angles) {
+      const angle = detection[key];
+      if (Number.isFinite(angle)) {
+        const value = [Math.cos(angle * radians), Math.sin(angle * radians)];
+        const previous = track.vectors[key];
+        const [cos, sin] = track.vectors[key] = previous ? value.map((v, i) => blend(previous[i], v)) : value;
+        result[key] = Math.atan2(sin, cos) / radians;
+      }
+    }
+    track.result = result;
+  }
+}
+
+export function linkBodyTracks(heads, bodies) {
+  const padding = .08;
+  const pairs = [];
+  for (const { id, box: [x, y, u, v] } of heads) {
+    const cx = (x + u) / 2, cy = (y + v) / 2;
+    for (const body of bodies) {
+      const [left, top, right, bottom] = body.box;
+      if (cx < left - padding || cx > right + padding || cy < top - padding || cy > bottom + padding) continue;
+      const distance = Math.hypot(cx - (left + right) / 2, cy - (top + bottom) / 2);
+      pairs.push({ id, body, size: area(body.box), distance });
+    }
+  }
+  pairs.sort((a, b) => a.size - b.size || a.distance - b.distance);
+  const linked = new Map(), used = new Set();
+  for (const { id, body } of pairs) {
+    if (linked.has(body) || used.has(id)) continue;
+    linked.set(body, id);
+    used.add(id);
+  }
+  return bodies.map(body => ({ ...body, personId: linked.get(body) ?? body.id }));
 }
 
 export function projectHeadAxes(yawDeg, pitchDeg, rollDeg) {
