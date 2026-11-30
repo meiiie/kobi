@@ -395,8 +395,27 @@ function renderStatus() {
   status(state);
 }
 
-function createPeer(key) {
+const keySlot = () => 'kobi-key-' + role;
+function storedKey() {
+  try { return sessionStorage.getItem(keySlot()) ?? ''; } catch { return ''; }
+}
+function rememberKey(key) {
+  try { key ? sessionStorage.setItem(keySlot(), key) : sessionStorage.removeItem(keySlot()); } catch {}
+}
+
+async function hubOnline(key) {
+  if (role !== 'watch' || !key || config?.localViewer) return false;
+  try {
+    const response = await fetch('/api/hub/sync', { headers: { Authorization: `Bearer ${key}` },
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3_000) });
+    return response.ok && (await response.json()).hubOnline === true;
+  } catch { return false; }
+}
+
+function createPeer(key, prefix) {
   return new LocalPeer(role, key, {
+    prefix,
+    onUnauthorized: () => rememberKey(''),
     onNetwork(ok) {
       if (role === 'watch') networkOK = ok;
       if (ok && messageOwner === 'signal') message();
@@ -501,7 +520,7 @@ async function openSession(event) {
     return message('Cần trình duyệt có hỗ trợ theo dõi khung video.');
   }
   const token = ++generation;
-  const key = $('key').value.trim();
+  const key = $('key').value.trim() || storedKey();
   $('key').value = '';
   $('connect').disabled = true;
   message();
@@ -513,7 +532,9 @@ async function openSession(event) {
       if (generation !== token) { stream.getTracks().forEach(track => track.stop()); return; }
       source = stream;
     }
-    peer = createPeer(key);
+    const prefix = await hubOnline(key) ? '/api/relay/' : '/api/';
+    if (generation !== token) return;
+    peer = createPeer(key, prefix);
     if (role === 'source') {
       monitor.replace('preview');
       showStream(source, 'preview');
@@ -521,11 +542,13 @@ async function openSession(event) {
     renderStatus();
     await peer.start(source);
     if (generation !== token) return;
+    if (key) rememberKey(key);
     $('disconnect').disabled = false;
     if (source) watchSourceCamera(source, token);
   } catch (error) {
     if (generation !== token) return;
     await closeSession();
+    if (error.status === 401) rememberKey('');
     message(error.name === 'NotAllowedError' ? 'Thiết bị chưa cho phép dùng camera hoặc mic.' : error.message);
   }
 }
@@ -1158,7 +1181,7 @@ try {
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
     $('connect-hint').textContent = config.localViewer
       ? (config.hasPairing ? 'Bấm Kết nối, rồi Ghép máy để quét QR.' : 'Bấm Kết nối, rồi mở nguồn camera.')
-      : pairedFromQR
+      : pairedFromQR || storedKey()
         ? 'Đã nhận khóa từ mã QR.'
         : role === 'source' ? 'Nhập khóa phát.' : 'Nhập khóa xem.';
   }
