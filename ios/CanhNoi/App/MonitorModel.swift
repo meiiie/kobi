@@ -1,6 +1,7 @@
 import Foundation
 import MonitorCore
 import SwiftUI
+import UIKit
 import WebRTC
 
 @MainActor
@@ -12,6 +13,9 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var cameraView: RTCMTLVideoView?
     @Published private(set) var rows: [MonitorEvent] = []
+    @Published private(set) var hubOnline = false
+    @Published private(set) var hubState: HubState?
+    @Published private(set) var hubEvents: [HubEvent] = []
     @Published private(set) var error: String?
     @Published private(set) var notice: String?
     @Published private(set) var audioAvailable = false
@@ -30,7 +34,10 @@ final class MonitorModel: ObservableObject {
     private var camera: CameraSource?
     private var task: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
+    private var hubTask: Task<Void, Never>?
     private var toast: Task<Void, Never>?
+    private var lastHubSeq = 0
+    private var hubSeeded = false
     private var waitForPeer = false
     private var networkOK = true
     private var role: DeviceRole = .watch
@@ -64,11 +71,21 @@ final class MonitorModel: ObservableObject {
         self.role = role
         let id = UUID()
         runningID = id
-        let signal = Signaling(endpoint: url, key: key, role: role, pinnedFingerprint: pinnedFingerprint)
-        self.signal = signal
         task = Task { [weak self] in
             guard let self else { return }
             do {
+                var useRelay = false
+                if role == .watch {
+                    let probe = Signaling(endpoint: url, key: key, role: role, pinnedFingerprint: pinnedFingerprint)
+                    if let snap = try? await probe.hubSync(), snap.hubOnline {
+                        useRelay = true
+                        applyHubSnapshot(snap, initial: true)
+                    }
+                    await probe.leave()
+                    try Task.checkCancellation()
+                }
+                let signal = Signaling(endpoint: url, key: key, role: role, pinnedFingerprint: pinnedFingerprint, useRelay: useRelay)
+                self.signal = signal
                 var first = try await signal.join()
                 try Task.checkCancellation()
                 if role == .source {
@@ -91,6 +108,7 @@ final class MonitorModel: ObservableObject {
                 active = true
                 busy = false
                 startTicker()
+                if role == .watch { startHubSync(signal) }
                 await run(signal, first: first)
             } catch {
                 guard runningID == id, !Task.isCancelled else { return }
@@ -104,10 +122,16 @@ final class MonitorModel: ObservableObject {
         let oldSignal = signal
         task?.cancel()
         ticker?.cancel()
+        hubTask?.cancel()
         task = nil
         ticker = nil
+        hubTask = nil
         signal = nil
         runningID = nil
+        hubOnline = false
+        hubState = nil
+        hubSeeded = false
+        lastHubSeq = 0
         closeRTC()
         camera?.stop()
         camera = nil
@@ -120,6 +144,63 @@ final class MonitorModel: ObservableObject {
                 await oldSignal.leave()
                 self?.busy = false
             }
+        }
+    }
+
+    func sendHubCommand(_ action: String) {
+        guard let signal, role == .watch, hubOnline else { return }
+        Task { await signal.sendHubCommand(action) }
+    }
+
+    func markHubEvent(_ id: String, feedback: EventFeedback?) {
+        guard let signal, role == .watch else { return }
+        let raw = feedback?.rawValue
+        if let idx = hubEvents.firstIndex(where: { $0.id == id }) {
+            hubEvents[idx].feedback = raw
+        }
+        Task { await signal.sendHubFeedback(id: id, feedback: raw) }
+    }
+
+    private func startHubSync(_ signal: Signaling) {
+        hubTask?.cancel()
+        hubTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let snap = try? await signal.hubSync() {
+                    self?.applyHubSnapshot(snap, initial: !(self?.hubSeeded ?? false))
+                }
+                try? await Task.sleep(for: .milliseconds(900))
+            }
+        }
+    }
+
+    private func applyHubSnapshot(_ snap: HubSnapshot, initial: Bool) {
+        hubOnline = snap.hubOnline
+        hubState = snap.state
+        hubEvents = snap.events
+        if initial {
+            lastHubSeq = snap.events.map(\.seq).max() ?? snap.seq
+            hubSeeded = true
+            return
+        }
+        let fresh = snap.events.filter { $0.seq > lastHubSeq }
+        if let newest = fresh.first {
+            lastHubSeq = max(lastHubSeq, snap.events.map(\.seq).max() ?? snap.seq)
+            if newest.kind == "crySustained" {
+                let src = Self.sourceLabel(newest.source)
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                announce(src.isEmpty ? "Có tiếng khóc lặp lại" : "Có tiếng khóc lặp lại · \(src)")
+            } else if newest.kind == "faceLost" {
+                announce("Chưa theo dõi được mũi và mắt")
+            }
+        }
+    }
+
+    static func sourceLabel(_ source: String?) -> String {
+        switch source {
+        case "inFrame": return "Trong khung hình"
+        case "multiFace": return "Nhiều khuôn mặt"
+        case "unknown": return "Chưa rõ nguồn"
+        default: return ""
         }
     }
 

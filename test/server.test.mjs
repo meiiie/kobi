@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { HubBridge } from '../lib/hub.mjs';
 import { Sessions } from '../lib/sessions.mjs';
 import { makeServer, makeSetupServer } from '../server.mjs';
 import { qrMatrix, qrSvg } from '../web/qr.mjs';
@@ -172,4 +173,59 @@ test('pairing info is exposed only on the PC loopback viewer and HTTP setup serv
   const sample = `${pairing.lanUrl}capture?fp=${pairing.certFingerprint}#k=${pairing.sourceKey}`;
   assert.equal(qrMatrix(sample).length, 45);
   assert.ok(qrSvg(sample).startsWith('<svg '));
+});
+
+test('PC hub publishes AI state/events, relays media to companion watch, and receives 2-way commands', async t => {
+  const sessions = new Sessions();
+  const relaySessions = new Sessions();
+  const hub = new HubBridge();
+  const viewer = makeServer({ localViewer: true, sessions, relaySessions, hub });
+  viewer.listen(0, '127.0.0.1');
+  await once(viewer, 'listening');
+  t.after(() => new Promise(resolve => viewer.close(resolve)));
+  const vUrl = `http://127.0.0.1:${viewer.address().port}`;
+
+  // Loopback PC publishes hub state & AI event
+  const stRes = await fetch(vUrl + '/api/hub/state', {
+    method: 'POST', headers: { Origin: vUrl, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ feedState: 'live', audioEngine: 'SSLAM INT8 + YAMNet', aiAudioOn: true, aiPoseOn: true, relayReady: true }),
+  });
+  assert.equal(stRes.status, 204);
+  const evRes = await fetch(vUrl + '/api/hub/event', {
+    method: 'POST', headers: { Origin: vUrl, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ev-1', at: Date.now(), kind: 'crySustained', source: 'inFrame' }),
+  });
+  assert.equal(evRes.status, 204);
+
+  // Companion reads snapshot, sends feedback & toggleAudio command
+  const snap = await (await fetch(vUrl + '/api/hub/sync')).json();
+  assert.equal(snap.hubOnline, true);
+  assert.equal(snap.state.audioEngine, 'SSLAM INT8 + YAMNet');
+  assert.equal(snap.events[0].kind, 'crySustained');
+  assert.equal(snap.events[0].source, 'inFrame');
+
+  assert.equal((await fetch(vUrl + '/api/hub/feedback', {
+    method: 'POST', headers: { Origin: vUrl, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'ev-1', feedback: 'correct' }),
+  })).status, 204);
+  assert.equal((await fetch(vUrl + '/api/hub/command', {
+    method: 'POST', headers: { Origin: vUrl, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'toggleAudio' }),
+  })).status, 204);
+
+  const drained = await (await fetch(vUrl + '/api/hub/commands?since=0')).json();
+  assert.equal(drained.commands.length, 2);
+  assert.equal(drained.commands[0].action, 'feedback');
+  assert.equal(drained.commands[1].action, 'toggleAudio');
+
+  // PC relays as source on relaySessions; companion watches via LAN server on relaySessions
+  const pcRelayId = randomUUID(), phoneId = randomUUID();
+  const relayJoin = await fetch(vUrl + '/api/relay/join', {
+    method: 'POST',
+    headers: { Origin: vUrl, 'Content-Type': 'application/json', 'X-Monitor-Role': 'source', 'X-Monitor-Client': pcRelayId },
+    body: '{}',
+  });
+  assert.equal(relayJoin.status, 200);
+  const phoneJoin = relaySessions.join('watch', phoneId);
+  assert.ok(phoneJoin.call);
 });

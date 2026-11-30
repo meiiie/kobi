@@ -6,6 +6,7 @@ import { createServer as https } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ModelWorker, pcmBytes, poseBytes, beatsBytes, faceBytes } from './lib/cry-classifier.mjs';
+import { HubBridge } from './lib/hub.mjs';
 import { SessionError, Sessions } from './lib/sessions.mjs';
 
 const assets = new Map([
@@ -224,7 +225,8 @@ ${hasCert ? `<div class="card"><h2>Android (Chrome)</h2>
 }
 
 export function makeServer({
-  host = '127.0.0.1', tls = null, tokens = null, sessions = new Sessions(), classifier = null, pose = null, beats = null, face = null,
+  host = '127.0.0.1', tls = null, tokens = null, sessions = new Sessions(), relaySessions = new Sessions(), hub = new HubBridge(),
+  classifier = null, pose = null, beats = null, face = null,
   localViewer = false, pairing = null,
 } = {}) {
   if ((host !== '127.0.0.1' || tokens) && (!tls || !tokens)) throw new Error('LAN cần HTTPS và khóa.');
@@ -277,6 +279,50 @@ export function makeServer({
         reply(response, 200, pairing);
         return;
       }
+      if (url.pathname.startsWith('/api/hub/')) {
+        const isLocalHubWrite = ['/api/hub/state', '/api/hub/event', '/api/hub/clear', '/api/hub/commands'].includes(url.pathname);
+        if (isLocalHubWrite) {
+          if (!localViewer) throw new SessionError(403, 'Chỉ trạm PC cục bộ được cập nhật trạng thái AI.');
+          if (request.method !== 'GET' && origin !== 'http://' + authority) {
+            throw new SessionError(403, 'Yêu cầu cần đến từ KoBi trên PC.');
+          }
+          if (request.method === 'GET' && url.pathname === '/api/hub/commands') {
+            const since = Number(url.searchParams.get('since') ?? 0) || 0;
+            reply(response, 200, hub.drainCommands(since));
+            return;
+          }
+          if (request.method !== 'POST') throw new SessionError(405, 'Phương thức không hợp lệ.');
+          const body = await readBody(request);
+          if (url.pathname === '/api/hub/state') hub.publishState(body);
+          else if (url.pathname === '/api/hub/event') hub.publishEvent(body);
+          else if (url.pathname === '/api/hub/clear') hub.clearHub();
+          reply(response, 204);
+          return;
+        }
+        // Companion watch endpoints (authenticated with Watch key on LAN, or loopback PC)
+        const auth = request.headers.authorization ?? '';
+        if (tokens && !sameToken(`Bearer ${tokens.watch}`, auth)) {
+          throw new SessionError(401, 'Khóa xem không hợp lệ.');
+        }
+        if (request.method === 'GET' && url.pathname === '/api/hub/sync') {
+          reply(response, 200, hub.snapshot());
+          return;
+        }
+        if (request.method === 'POST' && url.pathname === '/api/hub/feedback') {
+          const body = await readBody(request);
+          if (!hub.setFeedback(body.id, body.feedback ?? null)) throw new SessionError(400, 'Phản hồi không hợp lệ.');
+          reply(response, 204);
+          return;
+        }
+        if (request.method === 'POST' && url.pathname === '/api/hub/command') {
+          const body = await readBody(request);
+          if (!hub.enqueueCommand(body.action)) throw new SessionError(400, 'Lệnh điều khiển không hợp lệ.');
+          reply(response, 204);
+          return;
+        }
+        reply(response, 404, { error: 'Không tìm thấy.' });
+        return;
+      }
       if (fileWorkers.has(url.pathname)) {
         const [worker, bytes, field] = fileWorkers.get(url.pathname);
         if (!localFiles || !worker) throw new SessionError(404, 'Phân tích tệp chưa bật.');
@@ -288,7 +334,10 @@ export function makeServer({
         reply(response, 200, { [field]: result });
         return;
       }
-      if (!liveWorkers.has(url.pathname) && !['/api/join', '/api/state', '/api/signal', '/api/leave', '/api/restart'].includes(url.pathname)) {
+      const isRelay = url.pathname.startsWith('/api/relay/');
+      const signalPath = isRelay ? '/api/' + url.pathname.slice('/api/relay/'.length) : url.pathname;
+      const activeSessions = isRelay ? relaySessions : sessions;
+      if (!liveWorkers.has(url.pathname) && !['/api/join', '/api/state', '/api/signal', '/api/leave', '/api/restart'].includes(signalPath)) {
         reply(response, 404, { error: 'Không tìm thấy.' });
         return;
       }
@@ -297,18 +346,28 @@ export function makeServer({
       if (!['source', 'watch'].includes(role) || !isID(client)) {
         throw new SessionError(400, 'Thiếu vai trò hoặc mã thiết bị.');
       }
-      if (localViewer && (role !== 'watch' || (request.method !== 'GET' && origin !== 'http://' + authority))) {
+      if (isRelay) {
+        if (role === 'source' && !localViewer) {
+          throw new SessionError(403, 'Chỉ trạm PC cục bộ được phát tiếp luồng sang điện thoại.');
+        }
+        if (localViewer && role !== 'source') {
+          throw new SessionError(403, 'Trạm PC chỉ phát tiếp luồng ở vai trò nguồn.');
+        }
+        if (localViewer && request.method !== 'GET' && origin !== 'http://' + authority) {
+          throw new SessionError(403, 'Chỉ trang KoBi trên PC được dùng kết nối này.');
+        }
+      } else if (localViewer && (role !== 'watch' || (request.method !== 'GET' && origin !== 'http://' + authority))) {
         throw new SessionError(403, 'Chỉ trang xem KoBi trên PC được dùng kết nối này.');
       }
       const auth = request.headers.authorization ?? '';
-      if (tokens && !sameToken(`Bearer ${tokens[role]}`, auth)) {
+      if (tokens && !sameToken(`Bearer ${tokens[isRelay ? 'watch' : role]}`, auth)) {
         throw new SessionError(401, 'Khóa truy cập không hợp lệ.');
       }
-      if (request.method === 'GET' && url.pathname === '/api/state') {
-        reply(response, 200, sessions.state(role, client));
+      if (request.method === 'GET' && signalPath === '/api/state') {
+        reply(response, 200, activeSessions.state(role, client));
         return;
       }
-      if (request.method !== 'POST' || url.pathname === '/api/state') {
+      if (request.method !== 'POST' || signalPath === '/api/state') {
         throw new SessionError(405, 'Phương thức không hợp lệ.');
       }
       if (liveWorkers.has(url.pathname)) {
@@ -332,23 +391,23 @@ export function makeServer({
         return;
       }
       const data = await readBody(request);
-      switch (url.pathname) {
+      switch (signalPath) {
         case '/api/join':
           if (data.fixture === true) throw new SessionError(422, 'Nguồn phát phải dùng video thật.');
-          reply(response, 200, sessions.join(role, client));
+          reply(response, 200, activeSessions.join(role, client));
           return;
         case '/api/signal':
           if (!isID(data.call) || !validDescription(data.description)) {
             throw new SessionError(400, 'SDP hoặc mã phiên không hợp lệ.');
           }
-          sessions.signal(role, client, data.call, data.description);
+          activeSessions.signal(role, client, data.call, data.description);
           break;
         case '/api/restart':
           if (!isID(data.call)) throw new SessionError(400, 'Mã phiên không hợp lệ.');
-          sessions.restart(role, client, data.call);
+          activeSessions.restart(role, client, data.call);
           break;
         case '/api/leave':
-          sessions.leave(role, client);
+          activeSessions.leave(role, client);
           break;
       }
       reply(response, 204);
@@ -374,7 +433,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const options = connectionOptions(openVideo
       ? { ...process.env, BABY_LAN_HOST: '', PORT: 8794 } : process.env);
     const sessions = new Sessions();
-    const server = makeServer({ ...options, sessions });
+    const relaySessions = new Sessions();
+    const hub = new HubBridge();
+    const server = makeServer({ ...options, sessions, relaySessions, hub });
     let port = options.port;
     const localURL = () => `http://127.0.0.1:${port}/`;
     const openBrowser = () => spawn('explorer.exe', [localURL()], { windowsHide: true, stdio: 'ignore' }).unref();
@@ -419,7 +480,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           watchKey: options.tokens.watch,
         };
         const { classifier, beats, pose, face } = options;
-        const viewer = makeServer({ localViewer: true, sessions, classifier, beats, pose, face, pairing });
+        const viewer = makeServer({ localViewer: true, sessions, relaySessions, hub, classifier, beats, pose, face, pairing });
         viewer.once('error', () => console.error('Cổng xem trên PC đang được dùng. Có thể mở địa chỉ HTTPS bằng khóa xem.'));
         viewer.listen(port, '127.0.0.1', () => {
           console.log('KoBi trên PC · ' + localURL());

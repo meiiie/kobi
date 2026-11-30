@@ -50,6 +50,9 @@ const states = {
 };
 let config;
 let peer;
+let relayPeer;
+let relayTimer;
+let hubCmdSeq = 0;
 let source;
 let fileURL;
 let fileResult = '';
@@ -160,6 +163,57 @@ function announce(text, { chime = false } = {}) {
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4_500);
 }
 
+function hubPost(path, body) {
+  if (!config?.localViewer) return;
+  void fetch('/api/hub/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), keepalive: path === 'clear', redirect: 'error',
+  }).catch(() => {});
+}
+
+function publishHubEvent(row) {
+  if (!row || !config?.localViewer || fileURL) return;
+  hubPost('event', { id: row.id, at: row.at, kind: row.kind, source: row.source ?? null, feedback: row.feedback ?? null });
+}
+
+function publishHubState() {
+  if (!config?.localViewer || !peer) return;
+  hubPost('state', {
+    feedState: lastState ?? 'idle',
+    audioEngine: audioEngineLabel(),
+    faceLabel: pose?.label || '',
+    aiAudioOn: Boolean(analysis),
+    aiPoseOn: Boolean(pose),
+    relayReady: Boolean(relayPeer),
+  });
+}
+
+function stopRelay() {
+  clearTimeout(relayTimer);
+  relayTimer = undefined;
+  const old = relayPeer;
+  relayPeer = null;
+  if (old) void old.stop();
+}
+
+function scheduleRelay() {
+  if (!config?.localViewer || !peer || !remote?.getVideoTracks().length) return;
+  const targetStream = remote;
+  const targetEpoch = connection;
+  clearTimeout(relayTimer);
+  relayTimer = setTimeout(() => {
+    if (!peer || remote !== targetStream || connection !== targetEpoch) return;
+    const old = relayPeer;
+    relayPeer = null;
+    if (old) void old.stop();
+    const next = new LocalPeer('source', '', { prefix: '/api/relay/' });
+    relayPeer = next;
+    void next.start(targetStream).then(() => publishHubState()).catch(() => {
+      if (relayPeer === next) relayPeer = null;
+    });
+  }, 260);
+}
+
 function addEvent(kind, score = null, position = fileURL ? video.currentTime : null, source = null) {
   const row = journal.add(kind, { position, score, source });
   if (fileURL && review && Number.isFinite(position)) {
@@ -170,6 +224,7 @@ function addEvent(kind, score = null, position = fileURL ? video.currentTime : n
     $('export-marks').hidden = false;
   }
   renderEvents();
+  publishHubEvent(row);
   if ((kind === 'lost' && $('alerts').checked)) announce(eventNames[kind], { chime: true });
   return row;
 }
@@ -237,7 +292,9 @@ function renderEvents() {
         chip.textContent = name;
         chip.setAttribute('aria-pressed', String(row.feedback === key));
         chip.addEventListener('click', () => {
-          journal.mark(row.id, row.feedback === key ? null : key);
+          const nextFeedback = row.feedback === key ? null : key;
+          journal.mark(row.id, nextFeedback);
+          publishHubEvent(row);
           renderEvents();
         });
         bar.append(chip);
@@ -275,6 +332,7 @@ function samplePicture() {
 }
 
 function clearVideo() {
+  stopRelay();
   stopAnalysis();
   stopPose();
   if (frameTask !== undefined) video.cancelVideoFrameCallback(frameTask);
@@ -359,10 +417,12 @@ function createPeer(key) {
         if (config.pose && !pose) startPose();
         if (!remote.getAudioTracks().length) $('audio-state').textContent = 'Chưa có luồng âm thanh';
         showStream(remote, epoch);
+        scheduleRelay();
       }
       if (track.kind === 'audio') {
         $('mute').disabled = false;
         $('analyze-audio').disabled = false;
+        scheduleRelay();
         const syncAudio = () => {
           if (connection !== epoch) return;
           if (track.muted || track.readyState === 'ended') {
@@ -475,6 +535,8 @@ async function closeSession(keepStats = false) {
   const previousFile = fileURL;
   fileURL = null;
   peer = null;
+  stopRelay();
+  if (config?.localViewer) hubPost('clear', {});
   if (capturing?.state === 'recording') capturing.stop();
   if (previousFile) {
     video.onended = video.onerror = null;
@@ -626,6 +688,7 @@ async function toggleAnalysis() {
           journal.persist();
           const first = fileURL && review?.events.findLast(e => e.kind === 'cry' && e.seconds === Math.round(earlyCry.position * 1000) / 1000);
           if (first) Object.assign(first, { kind: 'crySustained', score, confirmed_s: at, cry_source: crySrc });
+          publishHubEvent(earlyCry);
           renderEvents();
         } else addEvent('crySustained', score, fileURL ? video.currentTime : null, crySrc);
         earlyCry = null;
@@ -1013,6 +1076,26 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { void closeSession(); });
 setInterval(renderStatus, 250);
+setInterval(async () => {
+  if (!config?.localViewer || !peer) return;
+  publishHubState();
+  try {
+    const r = await fetch(`/api/hub/commands?since=${hubCmdSeq}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (Number.isFinite(data.seq)) hubCmdSeq = Math.max(hubCmdSeq, data.seq);
+    for (const cmd of data.commands ?? []) {
+      if (cmd.action === 'feedback' && cmd.id) {
+        journal.mark(cmd.id, cmd.feedback ?? null);
+        renderEvents();
+      } else if (cmd.action === 'toggleAudio' && !$('analyze-audio').disabled && !$('analyze-audio').hidden) {
+        $('analyze-audio').click();
+      } else if (cmd.action === 'togglePose' && !$('pose').disabled && !$('pose').hidden) {
+        $('pose').click();
+      }
+    }
+  } catch { /* Hub command polling must never disrupt monitoring. */ }
+}, 1_000);
 setInterval(async () => {
   $('frames').textContent = frameCount.toLocaleString('vi-VN');
   if (fileURL) {

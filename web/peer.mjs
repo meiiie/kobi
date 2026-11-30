@@ -29,6 +29,7 @@ export class LocalPeer {
     this.role = role;
     this.key = key;
     this.handlers = handlers;
+    this.prefix = handlers.prefix ?? '/api/';
     this.client = crypto.randomUUID();
   }
 
@@ -36,7 +37,7 @@ export class LocalPeer {
     const headers = { 'X-Monitor-Role': this.role, 'X-Monitor-Client': this.client };
     if (this.key) headers.Authorization = `Bearer ${this.key}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(`/api/${path}`, {
+    const response = await fetch(`${this.prefix}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -178,6 +178,26 @@ struct MonitorView: View {
                 statusBadge
             }
             if !showFull { surface }
+            if role == .watch && model.hubOnline, let hub = model.hubState {
+                HStack(spacing: 8) {
+                    Label(hub.audioEngine.isEmpty ? "AI PC" : "AI PC · \(hub.audioEngine)", systemImage: "cpu")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(accent)
+                    Spacer()
+                    Button(hub.aiAudioOn ? "Đang nghe khóc" : "Nghe khóc", systemImage: "waveform") {
+                        model.sendHubCommand("toggleAudio")
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .tint(hub.aiAudioOn ? accent : .secondary)
+                    Button("Mặt & thân", systemImage: "viewfinder") {
+                        model.sendHubCommand("togglePose")
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .tint(hub.aiPoseOn ? accent : .secondary)
+                }
+            }
             HStack {
                 if role == .watch && model.audioAvailable {
                     Button(model.muted ? "Bật tiếng" : "Tắt tiếng",
@@ -218,6 +238,7 @@ struct MonitorView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 if model.dim && model.state == .live { chip("Hình không đủ rõ") }
+                if let label = model.hubState?.faceLabel, !label.isEmpty, model.state == .live { chip(label) }
             }
             .padding(10)
         }
@@ -288,41 +309,88 @@ struct MonitorView: View {
             (kind == nil || row.kind == kind) && (!dateOnly || Calendar.current.isDate(row.date, inSameDayAs: day))
         }
         return VStack(alignment: .leading, spacing: 11) {
-            Text("Nhật ký").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Toggle("Báo mất hình khi đang xem", isOn: $model.lossNotices)
             HStack {
+                Text(model.hubOnline ? "Nhật ký AI từ PC" : "Nhật ký").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Picker("Loại sự kiện", selection: $kind) {
-                    Text("Tất cả").tag(EventKind?.none)
-                    ForEach(EventKind.allCases.filter { $0 != .test }, id: \.self) { Text($0.title).tag(Optional($0)) }
+                if model.hubOnline {
+                    Text("Đồng bộ trực tiếp").font(.caption.weight(.medium)).foregroundStyle(accent)
                 }
             }
-            Toggle("Lọc theo ngày", isOn: $dateOnly)
-            if dateOnly { DatePicker("Ngày", selection: $day, displayedComponents: .date) }
-            if visible.isEmpty {
-                Text(model.rows.isEmpty ? "Chưa có sự kiện." : "Không có sự kiện theo bộ lọc.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            ForEach(visible) { row in
-                Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(row.kind.title).font(.callout.weight(.semibold))
-                    Text(row.date.formatted(date: .abbreviated, time: .standard))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Picker("Đánh dấu", selection: Binding(
-                        get: { model.rows.first(where: { $0.id == row.id })?.feedback },
-                        set: { model.mark(row.id, feedback: $0) }
-                    )) {
-                        Text("Chưa đánh dấu").tag(EventFeedback?.none)
-                        ForEach(EventFeedback.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+            if model.hubOnline {
+                if model.hubEvents.isEmpty {
+                    Text("Chưa có sự kiện AI từ PC.").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(model.hubEvents.prefix(25)) { item in
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(hubEventTitle(item.kind)).font(.callout.weight(.semibold))
+                        let when = Date(timeIntervalSince1970: item.at / 1000).formatted(date: .omitted, time: .standard)
+                        let src = MonitorModel.sourceLabel(item.source)
+                        Text(src.isEmpty ? when : "\(when) · \(src)")
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            ForEach(EventFeedback.allCases, id: \.self) { fb in
+                                let selected = item.feedback == fb.rawValue
+                                Button(fb.title) {
+                                    model.markHubEvent(item.id, feedback: selected ? nil : fb)
+                                }
+                                .font(.caption2.weight(selected ? .semibold : .regular))
+                                .buttonStyle(.bordered)
+                                .tint(selected ? accent : .secondary)
+                            }
+                        }
                     }
-                    .font(.caption)
                 }
+            } else {
+                Toggle("Báo mất hình khi đang xem", isOn: $model.lossNotices)
+                HStack {
+                    Spacer()
+                    Picker("Loại sự kiện", selection: $kind) {
+                        Text("Tất cả").tag(EventKind?.none)
+                        ForEach(EventKind.allCases.filter { $0 != .test }, id: \.self) { Text($0.title).tag(Optional($0)) }
+                    }
+                }
+                Toggle("Lọc theo ngày", isOn: $dateOnly)
+                if dateOnly { DatePicker("Ngày", selection: $day, displayedComponents: .date) }
+                if visible.isEmpty {
+                    Text(model.rows.isEmpty ? "Chưa có sự kiện." : "Không có sự kiện theo bộ lọc.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(visible) { row in
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.kind.title).font(.callout.weight(.semibold))
+                        Text(row.date.formatted(date: .abbreviated, time: .standard))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Picker("Đánh dấu", selection: Binding(
+                            get: { model.rows.first(where: { $0.id == row.id })?.feedback },
+                            set: { model.mark(row.id, feedback: $0) }
+                        )) {
+                            Text("Chưa đánh dấu").tag(EventFeedback?.none)
+                            ForEach(EventFeedback.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                        }
+                        .font(.caption)
+                    }
+                }
+                if !model.rows.isEmpty { Button("Xóa nhật ký", role: .destructive) { showErase = true } }
             }
-            if !model.rows.isEmpty { Button("Xóa nhật ký", role: .destructive) { showErase = true } }
         }
         .padding(15)
         .background(.background, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func hubEventTitle(_ kind: String) -> String {
+        switch kind {
+        case "crySustained": return "Có tiếng khóc lặp lại"
+        case "cry": return "Có thể có tiếng khóc"
+        case "faceLost": return "Chưa theo dõi được mũi và mắt"
+        case "faceRecovered": return "Đã thấy lại mũi và mắt"
+        case "lost": return "Mất hình"
+        case "restored": return "Hình đã trở lại"
+        case "motion": return "Phát hiện chuyển động"
+        case "dim": return "Hình không đủ rõ"
+        default: return kind
+        }
     }
 }
 

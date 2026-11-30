@@ -24,19 +24,46 @@ struct SignalingError: LocalizedError {
     var errorDescription: String? { detail }
 }
 
+struct HubState: Decodable, Equatable {
+    let feedState: String
+    let audioEngine: String
+    let faceLabel: String
+    let aiAudioOn: Bool
+    let aiPoseOn: Bool
+    let relayReady: Bool
+}
+
+struct HubEvent: Decodable, Identifiable, Equatable {
+    let id: String
+    let at: Double
+    let kind: String
+    let source: String?
+    var feedback: String?
+    let seq: Int
+}
+
+struct HubSnapshot: Decodable {
+    let seq: Int
+    let hubOnline: Bool
+    let state: HubState?
+    let events: [HubEvent]
+}
+
 final class Signaling: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     private let endpoint: URL
     private let key: String
     private let role: DeviceRole
     private let pinnedFingerprint: String?
+    private let useRelay: Bool
     private let client = UUID().uuidString.lowercased()
     private var session: URLSession!
 
-    init(endpoint: URL, key: String, role: DeviceRole, pinnedFingerprint: String? = nil) {
+    init(endpoint: URL, key: String, role: DeviceRole, pinnedFingerprint: String? = nil, useRelay: Bool = false) {
         self.endpoint = endpoint
         self.key = key
         self.role = role
         self.pinnedFingerprint = pinnedFingerprint?.lowercased()
+        self.useRelay = useRelay
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 6
@@ -46,12 +73,16 @@ final class Signaling: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
+    private func route(_ path: String) -> String {
+        useRelay ? "relay/\(path)" : path
+    }
+
     func join() async throws -> SignalingState {
-        try JSONDecoder().decode(SignalingState.self, from: await exchange("join", data: Data("{}".utf8)))
+        try JSONDecoder().decode(SignalingState.self, from: await exchange(route("join"), data: Data("{}".utf8)))
     }
 
     func state() async throws -> SignalingState {
-        try JSONDecoder().decode(SignalingState.self, from: await exchange("state"))
+        try JSONDecoder().decode(SignalingState.self, from: await exchange(route("state")))
     }
 
     func signal(call: String, description: SignalDescription) async throws {
@@ -60,21 +91,39 @@ final class Signaling: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
             let description: SignalDescription
         }
         let data = try JSONEncoder().encode(Request(call: call, description: description))
-        _ = try await exchange("signal", data: data)
+        _ = try await exchange(route("signal"), data: data)
     }
 
     func restart(call: String) async throws {
         let data = try JSONEncoder().encode(["call": call])
-        _ = try await exchange("restart", data: data)
+        _ = try await exchange(route("restart"), data: data)
     }
 
     func leave() async {
-        _ = try? await exchange("leave", data: Data("{}".utf8))
+        _ = try? await exchange(route("leave"), data: Data("{}".utf8))
         session.finishTasksAndInvalidate()
     }
 
+    func hubSync() async throws -> HubSnapshot {
+        try JSONDecoder().decode(HubSnapshot.self, from: await exchange("hub/sync"))
+    }
+
+    func sendHubFeedback(id: String, feedback: String?) async {
+        struct Payload: Encodable { let id: String; let feedback: String? }
+        guard let data = try? JSONEncoder().encode(Payload(id: id, feedback: feedback)) else { return }
+        _ = try? await exchange("hub/feedback", data: data)
+    }
+
+    func sendHubCommand(_ action: String) async {
+        guard let data = try? JSONEncoder().encode(["action": action]) else { return }
+        _ = try? await exchange("hub/command", data: data)
+    }
+
     private func exchange(_ path: String, data: Data? = nil) async throws -> Data {
-        let url = endpoint.appendingPathComponent("api").appendingPathComponent(path)
+        var url = endpoint.appendingPathComponent("api")
+        for segment in path.split(separator: "/") {
+            url.appendPathComponent(String(segment))
+        }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue(role.rawValue, forHTTPHeaderField: "X-Monitor-Role")
