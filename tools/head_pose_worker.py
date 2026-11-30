@@ -1,6 +1,7 @@
 """Read 640×640 RGB frames from stdin and emit WholeBody34 boxes and HFHPE angles."""
 import argparse
 import json
+import math
 import sys
 from time import perf_counter
 
@@ -77,8 +78,37 @@ def crop_head_64(rgb, box):
     return (((1 - dy) * upper + dy * lower).astype(np.float32) / 127.5 - 1)[None]
 
 
+def derotated_head_face(net, rgb, head_box, roll_deg, score_min=0.90):
+    from PIL import Image
+
+    height, width = rgb.shape[:2]
+    left, top, right, bottom = np.asarray(head_box[:4]) * [width, height, width, height]
+    cx, cy = (left + right) / 2, (top + bottom) / 2
+    side = max(right - left, bottom - top) * 1.9
+    rad = math.radians(roll_deg)
+    cos_r, sin_r, scale = math.cos(rad), math.sin(rad), side / 320.0
+    # Pillow maps patch coordinates back into the RGB frame using the positive HFHPE roll.
+    a, b = cos_r * scale, sin_r * scale
+    d, e = -sin_r * scale, cos_r * scale
+    c, f = cx - (a * 160.0 + b * 160.0), cy - (d * 160.0 + e * 160.0)
+    patch = Image.fromarray(rgb).transform((320, 320), Image.Transform.AFFINE, (a, b, c, d, e, f),
+                                           resample=Image.Resampling.BILINEAR)
+    boxes = net.view(np.asarray(patch), 0, threshold=score_min)
+    if not len(boxes):
+        return None
+    x1, y1, x2, y2, score = max(boxes, key=lambda box: box[4])
+    u = np.array([x1, x1, x2, x2]) * 320.0
+    v = np.array([y1, y2, y1, y2]) * 320.0
+    xs = (a * u + b * v + c) / width
+    ys = (d * u + e * v + f) / height
+    box = np.clip([xs.min(), ys.min(), xs.max(), ys.max()], 0, 1).tolist()
+    if box[0] >= box[2] or box[1] >= box[3]:
+        return None
+    return [*box, float(score)]
+
+
 class HeadPoseModel:
-    def __init__(self, yolo_path, hfhpe_path):
+    def __init__(self, yolo_path, hfhpe_path, yunet_path=None):
         import openvino as ov
         from ai_edge_litert.interpreter import Interpreter
 
@@ -89,6 +119,11 @@ class HeadPoseModel:
         self.pose.allocate_tensors()
         self.images = self.pose.get_input_details()[0]['index']
         self.outputs = {detail['name']: detail['index'] for detail in self.pose.get_output_details()}
+        self.yunet = None
+        if yunet_path is not None:
+            from face_yunet import YuNet
+
+            self.yunet = YuNet(yunet_path)
         self.preferred_k = 0
         self.frame_index = 0
 
@@ -129,6 +164,14 @@ class HeadPoseModel:
                 for i, limit in enumerate((8, 6, 8))
             )
         heads = [self.head_pose(rgb, box) for box in head_boxes]
+        if self.yunet is not None:
+            rescued_faces = []
+            for head in heads:
+                face = head['face'] = derotated_head_face(self.yunet, rgb, head['box'], head['roll'])
+                if face is not None:
+                    rescued_faces.append(face)
+            if rescued_faces:
+                faces = nms_boxes(faces + rescued_faces, 8)
         return {'bodies': bodies, 'heads': heads, 'faces': faces, 'ms': round((perf_counter() - started) * 1000, 1)}
 
 
@@ -136,8 +179,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('yolo_model')
     parser.add_argument('hfhpe_model')
+    parser.add_argument('--yunet', metavar='YUNET_ONNX_PATH')
     args = parser.parse_args()
-    model = HeadPoseModel(args.yolo_model, args.hfhpe_model)
+    model = HeadPoseModel(args.yolo_model, args.hfhpe_model, yunet_path=args.yunet)
     while len(data := sys.stdin.buffer.read(FRAME_BYTES)) == FRAME_BYTES:
         frame = np.frombuffer(data, dtype=np.uint8).reshape(FRAME_SIZE, FRAME_SIZE, 3)
         print(json.dumps(model.score(frame), allow_nan=False, separators=(',', ':')), flush=True)

@@ -2,6 +2,29 @@ const radians = Math.PI / 180;
 const angles = ['yaw', 'pitch', 'roll'];
 const area = ([x, y, u, v]) => (u - x) * (v - y);
 
+export function describeHeadDirection(yawDeg, kappaYaw = null) {
+  if (!Number.isFinite(yawDeg) || (Number.isFinite(kappaYaw) && kappaYaw < 2)) return '';
+  const yaw = ((yawDeg + 180) % 360 + 360) % 360 - 180;
+  if (Math.abs(yaw) <= 45) return 'Hướng mặt về camera';
+  if (Math.abs(yaw) <= 125) return yaw > 0 ? 'Quay mặt sang trái' : 'Quay mặt sang phải';
+  return 'Quay mặt khỏi camera';
+}
+
+export function pickHeadAtPoint(heads, px, py, pad = .04) {
+  if (!(px >= 0 && px <= 1 && py >= 0 && py <= 1)) return null;
+  let id = null, smallest = Infinity;
+  for (const head of heads) {
+    const [x, y, u, v] = head.box;
+    if (px < x - pad || px > u + pad || py < y - pad || py > v + pad) continue;
+    const size = area(head.box);
+    if (size < smallest) {
+      id = head.id;
+      smallest = size;
+    }
+  }
+  return id;
+}
+
 function iou(a, b) {
   const w = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
   const h = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
@@ -92,6 +115,7 @@ export class MultiTracker {
     if (!track.id && (track.hits >= this.minHits || box[4] >= .75)) track.id = this.nextId++;
     const result = { id: track.id, box: smoothed, yaw: undefined, pitch: undefined, roll: undefined,
       kappa, age: track.hits, coasting: false };
+    if (detection.face !== undefined) result.face = detection.face;
     for (const key of angles) {
       const angle = detection[key];
       if (Number.isFinite(angle)) {
@@ -124,7 +148,10 @@ export function linkBodyTracks(heads, bodies) {
     linked.set(body, id);
     used.add(id);
   }
-  return bodies.map(body => ({ ...body, personId: linked.get(body) ?? body.id }));
+  return bodies.map(body => {
+    const headId = linked.get(body) ?? null;
+    return { ...body, personId: headId ?? body.id, headId };
+  });
 }
 
 export function projectHeadAxes(yawDeg, pitchDeg, rollDeg) {

@@ -3,10 +3,13 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import Mock
 
 import numpy as np
 
-from head_pose_worker import HeadPoseModel, crop_head_64, decode_cos_sin, extract_wholebody_detections, unrotate_box
+from head_pose_worker import (
+    HeadPoseModel, crop_head_64, decode_cos_sin, derotated_head_face, extract_wholebody_detections, unrotate_box,
+)
 
 
 class HeadPoseWorkerTests(unittest.TestCase):
@@ -60,6 +63,7 @@ class HeadPoseWorkerTests(unittest.TestCase):
         horizontal_body = [.2, .2, .6, .4, .3]
         calls = []
         model = HeadPoseModel.__new__(HeadPoseModel)
+        model.yunet = None
         model.preferred_k = model.frame_index = 0
 
         def detect_view(image, k):
@@ -89,6 +93,7 @@ class HeadPoseWorkerTests(unittest.TestCase):
 
     def test_missing_strong_head_triggers_sweep_and_equal_scores_restore_upright(self):
         model = HeadPoseModel.__new__(HeadPoseModel)
+        model.yunet = None
         model.preferred_k, model.frame_index = 3, 1
         body = [.1, .2, .6, .8, .7]
         head = [.15, .2, .25, .3, .34]
@@ -133,3 +138,67 @@ class HeadPoseWorkerTests(unittest.TestCase):
         self.assertTrue(all(-180 <= head[axis] <= 180 for axis in ('yaw', 'pitch', 'roll')))
         self.assertEqual(len(head['kappa']), 3)
         self.assertTrue(np.isfinite(head['kappa']).all())
+
+    def test_derotation_uses_positive_roll_and_maps_the_best_face_back(self):
+        rgb = np.zeros((640, 640, 3), dtype=np.uint8)
+        # Under +90° roll, patch right points up in the source and patch down points right.
+        rgb[269:275, 333:339, 0] = 255
+        rgb[349:355, 301:307, 2] = 255
+        head = [.5 - 80 / 1.9 / 640, .45, .5 + 80 / 1.9 / 640, .55, .95]
+        net = Mock()
+        net.view.return_value = np.array([[.1, .1, .2, .2, .91], [.6, .5, .8, .7, .94]])
+
+        face = derotated_head_face(net, rgb, head, 90)
+        net.view.assert_called_once()
+        patch, turns = net.view.call_args.args
+        self.assertEqual(turns, 0)
+        self.assertEqual(net.view.call_args.kwargs, {'threshold': .90})
+        self.assertEqual(patch.shape, (320, 320, 3))
+        np.testing.assert_array_equal(patch[192, 256], [255, 0, 0])
+        np.testing.assert_array_equal(patch[128, 96], [0, 0, 255])
+        np.testing.assert_allclose(face, [320 / 640, 272 / 640, 352 / 640, 304 / 640, .94])
+
+    def test_derotation_pads_past_the_frame_and_clips_a_partial_face(self):
+        rgb = np.full((640, 640, 3), 255, dtype=np.uint8)
+        net = Mock()
+        net.view.return_value = np.array([[0, .25, .5, .75, .92]])
+
+        face = derotated_head_face(net, rgb, [0, .4, .1, .6, .95], 0)
+        patch = net.view.call_args.args[0]
+        np.testing.assert_array_equal(patch[160, 0], [0, 0, 0])
+        np.testing.assert_array_equal(patch[160, 160], [255, 255, 255])
+        np.testing.assert_allclose(face, [0, .405, .05, .595, .92])
+
+    def test_derotation_merges_faces_and_preserves_null_for_a_miss(self):
+        model = HeadPoseModel.__new__(HeadPoseModel)
+        model.preferred_k = model.frame_index = 0
+        model.yunet = Mock()
+        model.yunet.view.side_effect = [np.array([[.25, .25, .75, .75, .94]]), np.empty((0, 5))]
+        body = [.1, .1, .9, .9, .8]
+        head_boxes = [[.4, .4, .6, .6, .85], [.7, .4, .9, .6, .8]]
+        model._detect_view = lambda rgb, k: ([body], head_boxes, [[.41, .41, .59, .59, .8]])
+        model.head_pose = lambda rgb, box: {'box': box, 'roll': 0}
+
+        result = model.score(np.zeros((640, 640, 3), dtype=np.uint8))
+        np.testing.assert_allclose(result['faces'], [[.405, .405, .595, .595, .94]])
+        np.testing.assert_allclose(result['heads'][0]['face'], result['faces'][0])
+        self.assertIsNone(result['heads'][1]['face'])
+
+    def test_local_yunet_scores_a_synthetic_head_crop(self):
+        root = Path(__file__).resolve().parents[1]
+        folder = root / '.local' / 'face-check'
+        yolo = folder / 'yolov9_t_wholebody34_0100_1x3x640x640.onnx'
+        hfhpe = folder / 'hfhpe_yawnet_1x3x64x64_float32.webgpu.tflite'
+        yunet = root / 'runtime' / 'analysis' / 'yunet.onnx'
+        if not yunet.is_file():
+            yunet = folder / 'yunet.onnx'
+        if not all(path.is_file() for path in (yolo, hfhpe, yunet)):
+            self.skipTest('Local YOLO, HFHPE and YuNet weights are unavailable')
+        model = HeadPoseModel(yolo, hfhpe, yunet_path=yunet)
+        # Supply a head box so HFHPE and YuNet both run even on a blank frame.
+        model._detect_view = lambda rgb, k: ([[.1, .1, .9, .9, .8]], [[.4, .4, .6, .6, .9]], [])
+        head, = model.score(np.full((640, 640, 3), 128, dtype=np.uint8))['heads']
+        face = head['face']
+        if face is not None:
+            self.assertEqual(len(face), 5)
+            self.assertTrue(all(isinstance(value, float) and 0 <= value <= 1 for value in face))

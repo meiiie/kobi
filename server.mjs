@@ -191,8 +191,9 @@ function configuredHeadPose(env, rtspPython) {
   const python = rtspPython ?? (env.BABY_CRY_PY && existsSync(env.BABY_CRY_PY) ? env.BABY_CRY_PY : null);
   const yolo = model(env.BABY_YOLO_MODEL, 'yolov9_t_wholebody34_0100_1x3x640x640.onnx');
   const hfhpe = model(env.BABY_HFHPE_MODEL, 'hfhpe_yawnet_1x3x64x64_float32.webgpu.tflite');
+  const yunetModel = model(fileURLToPath(new URL('./runtime/analysis/yunet.onnx', import.meta.url)), 'yunet.onnx');
   return python && yolo && hfhpe && existsSync(new URL('./tools/head_pose_worker.py', import.meta.url))
-    ? new HeadPoseWorker(python, yolo, hfhpe) : null;
+    ? new HeadPoseWorker(python, yolo, hfhpe, { yunetModel }) : null;
 }
 
 function connectionOptions(env) {

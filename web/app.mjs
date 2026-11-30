@@ -769,6 +769,11 @@ function renderInspectionHud() {
     visual.push(`HFHPE: ${timed(stats?.headTracks, 'đầu', stats?.headMs)}`);
     if (stats?.headMs != null) visual.push(`${stats.bodyTracks} thân`);
     if (stats?.heads.length) visual.push('ID đầu: ' + stats.heads.map(({ id }) => `#${id}`).join(' '));
+    if (stats?.derotatedFaces > 0) visual.push(`Mặt xoay: ${stats.derotatedFaces}`);
+    if (stats?.pinnedHeadId != null) {
+      const direction = stats.pinnedDirection ? `: ${stats.pinnedDirection}` : '';
+      visual.push(`★ Khóa #${stats.pinnedHeadId}${direction}`);
+    } else if (stats?.headTracks >= 2) visual.push('Chạm vào đầu để khóa');
   }
   const audio = [];
   if (config.cry) audio.push(`YAMNet: ${Number.isFinite(lastYamnetScore) ? lastYamnetScore.toFixed(2) : '—'}`);
@@ -1108,7 +1113,11 @@ $('replay').addEventListener('close', () => {
   player.removeAttribute('src');
   player.load();
 });
-viewport.addEventListener('click', () => {
+viewport.addEventListener('click', event => {
+  if (!selecting && inspectAi && pose && lastState === 'live') {
+    const pt = localPoint(event);
+    if (pose.togglePinAt(pt.x, pt.y, region ?? undefined)) return;
+  }
   if (rtspActive) void resumeRtsp?.();
   else if (video.srcObject) void video.play().catch(() => {});
   else if (config?.localFiles && lastState === 'idle') $('file').click();

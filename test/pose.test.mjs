@@ -35,6 +35,7 @@ function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
   const reads = [];
   const pills = [];
   const labels = [];
+  const strokes = [];
   function canvas() {
     const surface = {};
     const ctx = {
@@ -48,8 +49,8 @@ function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
         reads.push(w);
         return { data: new Uint8ClampedArray(w * h * 4) };
       },
-      translate() { pills.length = labels.length = 0; },
-      strokeRect() {},
+      translate() { pills.length = labels.length = strokes.length = 0; },
+      strokeRect(...rect) { strokes.push({ rect, color: this.strokeStyle, alpha: this.globalAlpha, width: this.lineWidth }); },
       beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {},
       fillText(text) { labels.push({ text, color: this.fillStyle, alpha: this.globalAlpha }); },
       measureText: text => ({ width: text.length * 6 }),
@@ -74,7 +75,7 @@ function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
     video.currentTime = seconds;
     return tracker.sample(video, crop);
   };
-  return { video, tracker, sample, draws, reads, requests, pills, labels };
+  return { video, tracker, sample, draws, reads, requests, pills, labels, strokes };
 }
 
 for (const [name, width, crop, expected] of [
@@ -149,6 +150,63 @@ test('inspection shares YuNet RGB and leaves observations running while head ana
   tracker.setInspect(false);
   assert.equal(stats.at(-1), null);
   assert.equal(tracker.overlay.hidden, true);
+});
+
+test('inspection pins cropped heads, highlights linked bodies and recovers the pin after an occlusion', async t => {
+  const { tracker, sample, labels, strokes } = poseFixture(t);
+  const stats = [];
+  const head = (box, yaw, kappa, face = null) => ({ box, yaw, pitch: 0, roll: 0, kappa: [kappa, 1, 1], face });
+  const first = head([.13, .29, .20, .37, .85], 90, 3, [.14, .31, .19, .35, .94]);
+  const second = head([.55, .29, .62, .37, .8], 0, 1);
+  const bodies = [[.1, .25, .27, .65, .85], [.52, .25, .7, .65, .85]];
+  let heads = [first, second];
+  tracker.useHeadPose = true;
+  tracker.onTelemetry = value => stats.push(value);
+  tracker.scorer.request = kind => {
+    if (kind === 'head') return { head: { bodies, heads, faces: [] } };
+    return kind === 'face' ? { boxes: [] } : { points: [] };
+  };
+  tracker.setInspect(true);
+  const crop = { x: .2, y: .25, w: .5, h: .5 };
+  await sample(0, crop);
+
+  assert.equal(tracker.togglePinAt(.28, .30, crop), true);
+  assert.equal(stats.at(-1).pinnedHeadId, 1);
+  assert.equal(stats.at(-1).pinnedDirection, 'Quay mặt sang trái');
+  assert.equal(stats.at(-1).derotatedFaces, 1);
+  assert.deepEqual(labels.filter(({ text }) => text.startsWith('★')).map(({ text, alpha }) =>
+    [text.split(' ').slice(0, 3).join(' '), alpha]), [['★ #1 Đầu', 1], ['★ #1 Thân', 1]]);
+  assert.deepEqual(labels.filter(({ text }) => text.startsWith('#2')).map(({ alpha }) => alpha), [.35, .35]);
+  assert.equal(strokes.filter(({ alpha, width }) => alpha === 1 && width === 2.5).length, 2);
+  assert.deepEqual(labels.find(({ text }) => text === 'Mặt xoay 94%'), { text: 'Mặt xoay 94%', color: '#34d399', alpha: 1 });
+  const { rect } = strokes.find(({ color }) => color === '#34d399');
+  assert.ok(Math.abs(rect[1] - (.31 * 320 - 70)) < 1e-9, 'rescued face box is unletterboxed');
+
+  assert.equal(tracker.togglePinAt(.49, .30, crop), true);
+  assert.equal(stats.at(-1).pinnedHeadId, 2);
+  assert.equal(stats.at(-1).pinnedDirection, '');
+  assert.equal(tracker.togglePinAt(.49, .30, crop), true);
+  assert.equal(stats.at(-1).pinnedHeadId, null);
+  assert.equal(tracker.togglePinAt(.9, .9, crop), false);
+  assert.equal(tracker.togglePinAt(.28, .3, crop), true);
+  assert.equal(tracker.togglePinAt(.9, .9, crop), true);
+  assert.equal(stats.at(-1).pinnedHeadId, null);
+
+  tracker.togglePinAt(.28, .3, crop);
+  heads = [second];
+  await sample(.4, crop);
+  assert.equal(stats.at(-1).pinnedDirection, '');
+  assert.equal(stats.at(-1).derotatedFaces, 0);
+  await sample(1.3, crop);
+  assert.equal(stats.at(-1).pinnedHeadId, 1);
+  assert.deepEqual(stats.at(-1).heads.map(({ id }) => id), [2]);
+  assert.equal(labels.find(({ text }) => text.startsWith('#2 Đầu')).alpha, 1);
+  heads = [first, second];
+  await sample(7.9, crop);
+  assert.equal(stats.at(-1).pinnedDirection, 'Quay mặt sang trái');
+  assert.ok(labels.some(({ text }) => text.startsWith('★ #1 Đầu')));
+  tracker.setInspect(false);
+  assert.equal(tracker.pinnedHeadId, null);
 });
 
 test('inspection draws non-overlapping pills, shares linked colors and softens coasting tracks', async t => {

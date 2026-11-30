@@ -1,4 +1,4 @@
-import { linkBodyTracks, MultiTracker, projectHeadAxes } from './tracker.mjs';
+import { describeHeadDirection, linkBodyTracks, MultiTracker, pickHeadAtPoint, projectHeadAxes } from './tracker.mjs';
 
 const size = 192;
 const fullFrame = { x: 0, y: 0, w: 1, h: 1 };
@@ -49,8 +49,13 @@ export function visibleFaces(boxes, width, height) {
 }
 
 function visibleDetections(detections, width, height) {
-  return detections.map(({ box, ...rest }) => ({ ...rest, box: [...unletterbox(box, width, height), box[4]] }))
-    .filter(({ box }) => inPicture(box));
+  return detections.map(({ box, ...rest }) => {
+    if (rest.face) {
+      const face = unletterbox(rest.face, width, height);
+      rest.face = inPicture(face) ? [...face, rest.face[4]] : null;
+    }
+    return { ...rest, box: [...unletterbox(box, width, height), box[4]] };
+  }).filter(({ box }) => inPicture(box));
 }
 
 function torsoCenter(joints) {
@@ -152,6 +157,7 @@ export class VideoPose {
     this.face = new FaceVisibility();
     this.headTracker = new MultiTracker({ initScore: 0.42, trackScore: 0.22, minHits: 2, maxMissMs: 8000, coastMs: 1200 });
     this.bodyTracker = new MultiTracker({ initScore: 0.34, trackScore: 0.20, minHits: 2, maxMissMs: 8000, coastMs: 1200 });
+    this.pinnedHeadId = null;
     this.epoch = 0;
     this.ctx = inputCanvas(size);
     this.faceCtx = useFaceDetector ? inputCanvas(640) : null;
@@ -172,6 +178,22 @@ export class VideoPose {
   fresh({ video, seconds, epoch }, maxDelay = .5) {
     const delay = video.currentTime - seconds;
     return epoch === this.epoch && !this.controller.signal.aborted && !document.hidden && !video.paused && delay >= 0 && delay < maxDelay;
+  }
+
+  currentHeadFrame(video) {
+    const age = video.currentTime - this.headFrame?.seconds;
+    return age >= 0 && age < 1.5 ? this.headFrame : null;
+  }
+
+  togglePinAt(nx, ny, crop = fullFrame) {
+    const frame = this.lastFrame;
+    if (!this.inspect || !frame || !this.fresh(frame)) return false;
+    const heads = this.currentHeadFrame(frame.video)?.heads ?? [];
+    const hit = pickHeadAtPoint(heads, (nx - crop.x) / crop.w, (ny - crop.y) / crop.h);
+    if (hit == null && this.pinnedHeadId == null) return false;
+    this.pinnedHeadId = hit === this.pinnedHeadId ? null : hit;
+    this.draw(frame);
+    return true;
   }
 
   async analyzeFaces(frame, signal) {
@@ -291,8 +313,7 @@ export class VideoPose {
       ctx.fill();
     }
     if (this.inspect) {
-      const age = video.currentTime - this.headFrame?.seconds;
-      const head = age >= 0 && age < 1.5 ? this.headFrame : null;
+      const head = this.currentHeadFrame(video);
       canvas.hidden = !this.drawInspection(ctx, frame, head, drawWidth, drawHeight);
     } else if (boxes?.length === 1) {
       const [x, y, u, v] = boxes[0];
@@ -308,13 +329,21 @@ export class VideoPose {
     const faces = faceBoxes ? visibleDetections(faceBoxes.map(box => ({ box })), frame.width * frame.crop.w, frame.height * frame.crop.h) : [];
     const heads = [...(head?.heads ?? [])].sort((a, b) => a.id - b.id);
     const bodies = linkBodyTracks(heads, head?.bodies ?? []);
+    const pinnedTrack = heads.find(({ id }) => id === this.pinnedHeadId);
+    const kappaYaw = pinnedTrack?.kappa?.[0];
+    const pinnedDirection = pinnedTrack && !pinnedTrack.coasting && Number.isFinite(kappaYaw)
+      ? describeHeadDirection(pinnedTrack.yaw, kappaYaw) : '';
+    const trackOpacity = (headId, coasting) => {
+      if (pinnedTrack) return headId === pinnedTrack.id ? 1 : .35;
+      return coasting ? .65 : 1;
+    };
     const color = id => trackColors[(id - 1) % trackColors.length];
     const { width: canvasW, height: canvasH } = ctx.canvas;
     const offsetX = canvasW * frame.crop.x, offsetY = canvasH * frame.crop.y;
     const placed = [];
-    const drawBox = ([x, y, u, v], text, color, coasting = false) => {
-      const opacity = coasting ? .65 : 1;
+    const drawBox = ([x, y, u, v], text, color, opacity = 1, lineWidth = 2) => {
       ctx.globalAlpha = opacity;
+      ctx.lineWidth = lineWidth;
       ctx.strokeStyle = color;
       ctx.strokeRect(x * width, y * height, (u - x) * width, (v - y) * height);
       const rect = placeLabelRect(offsetX + x * width, offsetY + y * height - 16,
@@ -324,14 +353,23 @@ export class VideoPose {
     ctx.font = '600 11px ui-monospace, monospace';
     for (const track of heads) {
       const { id, box, yaw, pitch, roll, coasting } = track;
-      drawBox(box, `#${id} Đầu ${percentage(box[4])} Y${signedAngle(yaw)} P${signedAngle(pitch)} R${signedAngle(roll)}`,
-        color(id), coasting);
+      const pinned = track === pinnedTrack;
+      drawBox(box, `${pinned ? '★ ' : ''}#${id} Đầu ${percentage(box[4])} Y${signedAngle(yaw)} P${signedAngle(pitch)} R${signedAngle(roll)}`,
+        color(id), trackOpacity(id, coasting), pinned ? 2.5 : 2);
       drawAxes(ctx, track, width, height);
     }
-    for (const { personId, box, coasting } of bodies) {
-      drawBox(box, `#${personId} Thân ${percentage(box[4])}`, color(personId), coasting);
+    for (const { headId, personId, box, coasting } of bodies) {
+      const pinned = headId != null && headId === this.pinnedHeadId;
+      drawBox(box, `${pinned ? '★ ' : ''}#${personId} Thân ${percentage(box[4])}`,
+        color(personId), trackOpacity(headId, coasting), pinned ? 2.5 : 2);
     }
     for (const { box } of faces) drawBox(box, `Mặt ${percentage(box[4])}`, '#7dd3fc');
+    let derotatedFaces = 0;
+    for (const { id, face, coasting } of heads) {
+      if (!face || coasting) continue;
+      drawBox(face, `Mặt xoay ${percentage(face[4])}`, '#34d399', trackOpacity(id, coasting));
+      derotatedFaces++;
+    }
     ctx.globalAlpha = 1;
     const torso = torsoCenter(detectedJoints);
     if (torso) {
@@ -352,6 +390,7 @@ export class VideoPose {
       faceCount: faceBoxes ? faces.length : null, faceMs,
       poseJoints: poseMs == null ? null : detectedJoints.filter(Boolean).length, poseMs,
       bodyTracks: bodies.length, headTracks: heads.length, headMs: head?.ms ?? null, heads,
+      pinnedHeadId: this.pinnedHeadId, pinnedDirection, derotatedFaces,
     });
     return faces.length || bodies.length || heads.length || detectedJoints.length;
   }
@@ -359,6 +398,7 @@ export class VideoPose {
   resetInspection() {
     this.headRequest?.abort();
     this.headRequest = this.headFrame = null;
+    this.pinnedHeadId = null;
     this.bodyTracker.reset();
     this.headTracker.reset();
     if (this.inspect) this.onTelemetry?.(null);

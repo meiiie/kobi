@@ -1,8 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { linkBodyTracks, MultiTracker, projectHeadAxes } from '../web/tracker.mjs';
+import { describeHeadDirection, linkBodyTracks, MultiTracker, pickHeadAtPoint, projectHeadAxes } from '../web/tracker.mjs';
 
 const detection = (x, angles = {}, score = .85) => ({ box: [x, .2, x + .06, .28, score], ...angles });
+
+test('head direction uses yaw boundaries, wraps angles and abstains at low confidence', () => {
+  assert.equal(describeHeadDirection(Infinity, 3), '');
+  assert.equal(describeHeadDirection(90, 1.99), '');
+  assert.equal(describeHeadDirection(-45), 'Hướng mặt về camera');
+  assert.equal(describeHeadDirection(405, 2), 'Hướng mặt về camera');
+  assert.equal(describeHeadDirection(125, 2), 'Quay mặt sang trái');
+  assert.equal(describeHeadDirection(235, 2), 'Quay mặt sang phải');
+  assert.equal(describeHeadDirection(-126, 3), 'Quay mặt khỏi camera');
+});
+
+test('head hit testing prefers the smallest padded box and returns null for misses', () => {
+  const heads = [
+    { id: 1, box: [.1, .1, .6, .6] },
+    { id: 2, box: [.2, .2, .4, .4] },
+    { id: 3, box: [.38, .3, .46, .42] },
+  ];
+  assert.equal(pickHeadAtPoint(heads, .25, .25), 2);
+  assert.equal(pickHeadAtPoint(heads, .39, .35), 3);
+  assert.equal(pickHeadAtPoint(heads, .07, .3), 1);
+  assert.equal(pickHeadAtPoint(heads, .07, .3, 0), null);
+  assert.equal(pickHeadAtPoint(heads, .8, .8), null);
+});
 
 test('a small head keeps its ID across non-overlapping frames and the box is smoothed', () => {
   const tracker = new MultiTracker({ alpha: .5 });
@@ -116,7 +139,9 @@ test('body links are one-to-one, favor smaller enclosures and accept padding', (
     { id: 9, box: [.62, .42, .73, .58] },
     { id: 10, box: [.44, .44, .55, .55] },
   ];
-  assert.deepEqual(linkBodyTracks(heads, bodies), bodies.map((body, i) => ({ ...body, personId: [7, 1, 2, 10][i] })));
+  assert.deepEqual(linkBodyTracks(heads, bodies), bodies.map((body, i) => ({
+    ...body, personId: [7, 1, 2, 10][i], headId: [null, 1, 2, null][i],
+  })));
   assert.ok(bodies.every(body => !Object.hasOwn(body, 'personId')));
 });
 
