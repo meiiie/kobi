@@ -436,7 +436,7 @@ function applyHub(sync, snapshot) {
   for (const entry of [...(snapshot.events ?? [])].reverse()) {
     if (!hubKinds.has(entry.kind)) continue;
     const seenKind = sync.seen.get(entry.id);
-    if (seenKind !== undefined && !journal.rows.some(row => row.id === entry.id)) continue;
+    if (seenKind === entry.kind && !journal.rows.some(row => row.id === entry.id)) continue;
     const row = journal.adopt(entry);
     sync.seen.set(entry.id, entry.kind);
     if (row && seenKind !== entry.kind && !sync.first && row.kind === 'crySustained' && $('cry-alert').checked) {
