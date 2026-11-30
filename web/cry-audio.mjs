@@ -22,15 +22,20 @@ function windowBuffer(beats, emit) {
   };
 }
 
-async function loadWorklet(context, timeoutMs = 2000) {
-  if (!context.audioWorklet) return false;
+let workletUnavailable = false;
+
+async function loadWorklet(context, timeoutMs = 500) {
+  if (workletUnavailable || !context.audioWorklet) return false;
   let timer;
   try {
-    return await Promise.race([
+    const ok = await Promise.race([
       context.audioWorklet.addModule('/pcm-worklet.mjs').then(() => true),
       new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); }),
     ]);
+    if (!ok) workletUnavailable = true;
+    return ok;
   } catch {
+    workletUnavailable = true;
     return false;
   } finally {
     clearTimeout(timer);
