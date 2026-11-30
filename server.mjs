@@ -355,8 +355,9 @@ export function makeServer({
       const url = new URL(request.url, 'http://local.invalid');
       if (request.method === 'GET' && assets.has(url.pathname)) {
         const [file, type] = assets.get(url.pathname);
+        const body = readFileSync(new URL(`./web/${file}`, import.meta.url));
         response.writeHead(200, { 'Content-Type': type.startsWith('image/') ? type : `${type}; charset=utf-8` });
-        response.end(readFileSync(new URL(`./web/${file}`, import.meta.url)));
+        response.end(body);
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/config') {
@@ -657,9 +658,10 @@ export function makeServer({
       }
       reply(response, 204);
     } catch (error) {
-      if (!response.destroyed) reply(response, error.status ?? 500, {
+      if (!response.destroyed && !response.headersSent) reply(response, error.status ?? 500, {
         error: error instanceof SessionError ? error.message : 'Máy chủ không xử lý được yêu cầu.',
       });
+      else if (!response.destroyed && !response.writableEnded) response.end();
     }
   });
   server.requestTimeout = 8_000;
