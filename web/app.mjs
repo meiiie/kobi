@@ -297,6 +297,7 @@ function renderEvents() {
         chip.addEventListener('click', () => {
           const nextFeedback = row.feedback === key ? null : key;
           journal.mark(row.id, nextFeedback);
+          if (row.hub && hubSync) hubRequest('feedback', { id: row.id, feedback: nextFeedback });
           publishHubEvent(row);
           renderEvents();
         });
@@ -412,6 +413,60 @@ async function hubOnline(key) {
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3_000) });
     return response.ok && (await response.json()).hubOnline === true;
   } catch { return false; }
+}
+
+const hubKinds = new Set(['cry', 'crySustained', 'faceLost', 'faceRecovered']);
+let hubSync = null;
+
+function hubRequest(path, body) {
+  if (!hubSync) return;
+  void fetch('/api/hub/' + path, {
+    method: 'POST', cache: 'no-store', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hubSync.key}` },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+function applyHub(sync, snapshot) {
+  const state = snapshot.state;
+  sync.state = state;
+  $('analyze-audio').setAttribute('aria-pressed', String(Boolean(state?.aiAudioOn)));
+  $('pose').setAttribute('aria-pressed', String(Boolean(state?.aiPoseOn)));
+  $('analyze-audio').disabled = $('pose').disabled = !snapshot.hubOnline;
+  let added = false;
+  for (const entry of [...(snapshot.events ?? [])].reverse()) {
+    if (!hubKinds.has(entry.kind)) continue;
+    const row = journal.adopt(entry);
+    added ||= Boolean(row);
+    if (row && !sync.first && row.kind === 'crySustained' && $('cry-alert').checked) {
+      announce(eventNames.crySustained + (row.source ? ' · ' + crySourceNames[row.source] : ''), { chime: true });
+    }
+  }
+  sync.first = false;
+  renderEvents();
+}
+
+function startHubSync(key) {
+  stopHubSync();
+  const sync = { key, first: true, state: null, timer: 0 };
+  hubSync = sync;
+  const tick = async () => {
+    try {
+      const response = await fetch('/api/hub/sync', { headers: { Authorization: `Bearer ${key}` },
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3_000) });
+      if (response.ok && hubSync === sync) applyHub(sync, await response.json());
+    } catch {}
+    if (hubSync === sync) sync.timer = setTimeout(tick, 2_000);
+  };
+  void tick();
+}
+
+function stopHubSync() {
+  if (!hubSync) return;
+  clearTimeout(hubSync.timer);
+  hubSync = null;
+  $('analyze-audio').setAttribute('aria-pressed', 'false');
+  $('pose').setAttribute('aria-pressed', 'false');
 }
 
 function createPeer(key, prefix) {
@@ -537,6 +592,7 @@ async function openSession(event) {
     const prefix = await hubOnline(key) ? '/api/relay/' : '/api/';
     if (generation !== token) return;
     peer = createPeer(key, prefix);
+    if (prefix === '/api/relay/') startHubSync(key);
     if (role === 'source') {
       monitor.replace('preview');
       showStream(source, 'preview');
@@ -581,6 +637,7 @@ async function closeSession(keepStats = false) {
   fileURL = null;
   peer = null;
   stopRelay();
+  stopHubSync();
   if (config?.localViewer) hubPost('clear', {});
   if (capturing?.state === 'recording') capturing.stop();
   if (previousFile) {
@@ -795,7 +852,10 @@ function startPose() {
   });
   $('pose').setAttribute('aria-pressed', 'true');
 }
-$('pose').addEventListener('click', () => pose ? stopPose() : startPose());
+$('pose').addEventListener('click', () => {
+  if (hubSync) hubRequest('command', { action: 'togglePose' });
+  else pose ? stopPose() : startPose();
+});
 
 function formatPosition(seconds) {
   return [Math.floor(seconds / 60), Math.floor(seconds % 60).toString().padStart(2, '0')].join(':');
@@ -939,6 +999,7 @@ $('mute').addEventListener('click', () => {
 });
 $('record').addEventListener('click', beginRecord);
 $('analyze-audio').addEventListener('click', () => {
+  if (hubSync) return hubRequest('command', { action: 'toggleAudio' });
   if (peer) liveAudioWanted = !analysis;
   void toggleAnalysis();
 });

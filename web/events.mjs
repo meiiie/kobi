@@ -51,6 +51,23 @@ export class EventJournal {
     return row;
   }
 
+  adopt({ id, at, kind, source = null, feedback = null }) {
+    if (typeof id !== 'string' || !Object.hasOwn(eventNames, kind) || !Number.isFinite(at)) return null;
+    const known = this.rows.find(row => row.id === id);
+    if (known) {
+      known.feedback = Object.hasOwn(feedbackNames, feedback) ? feedback : null;
+      this.persist();
+      return null;
+    }
+    const row = { id, at, kind, position: null, score: null, hub: true,
+      feedback: Object.hasOwn(feedbackNames, feedback) ? feedback : null,
+      ...(source && Object.hasOwn(crySourceNames, source) ? { source } : {}) };
+    this.rows.push(row);
+    this.rows.sort((a, b) => b.at - a.at);
+    this.persist();
+    return row;
+  }
+
   mark(id, feedback) {
     const row = this.rows.find(entry => entry.id === id);
     if (row && (feedback === null || Object.hasOwn(feedbackNames, feedback))) row.feedback = feedback;
