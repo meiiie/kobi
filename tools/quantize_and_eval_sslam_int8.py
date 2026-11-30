@@ -98,18 +98,21 @@ def sustained_hit(scores, thr):
     return False
 
 
+def compress_int8(fp16_xml, int8_xml):
+    print('Reading FP16 IR and applying NNCF INT8_SYM weight compression...', flush=True)
+    ov_model = ov.Core().read_model(str(fp16_xml))
+    compressed = nncf.compress_weights(ov_model, mode=nncf.CompressWeightsMode.INT8_SYM)
+    ov.save_model(compressed, str(int8_xml), compress_to_fp16=True)
+
+
 def main():
     ov_dir = ROOT / '.local/infant-research/sslam-ov'
     fp16_xml = ov_dir / 'sslam-babycry-2s.xml'
     int8_xml = ov_dir / 'sslam-babycry-2s-int8.xml'
     int8_bin = ov_dir / 'sslam-babycry-2s-int8.bin'
 
+    compress_int8(fp16_xml, int8_xml)
     core = ov.Core()
-    print('Reading FP16 IR and applying NNCF INT8_SYM weight compression...', flush=True)
-    ov_model = core.read_model(str(fp16_xml))
-    compressed = nncf.compress_weights(ov_model, mode=nncf.CompressWeightsMode.INT8_SYM)
-    ov.save_model(compressed, str(int8_xml), compress_to_fp16=True)
-
     xml_sha = hashlib.sha256(int8_xml.read_bytes()).hexdigest()
     bin_sha = hashlib.sha256(int8_bin.read_bytes()).hexdigest()
     bin_mb = int8_bin.stat().st_size / 1e6

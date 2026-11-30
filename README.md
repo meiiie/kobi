@@ -16,30 +16,34 @@ Gói **v8** nâng cấp bộ xác nhận tiếng khóc sang **SSLAM INT8** (`86,
 
 Trong **Đánh dấu trong video**, bạn có thể ghi thời điểm mặt bị che, tư thế hoặc ngủ/thức khi quan sát, kể cả lúc tạm dừng. **Tải nhật ký video** xuất các mốc của tệp vừa xem thành JSON, kèm thời gian và nguồn ghi nhận. Nhật ký chung giữ tối đa 100 mốc trong 7 ngày. Gói có sẵn Node, LiteRT, OpenVINO và các trọng số. Hình và tiếng được xử lý trong RAM trên PC. [Phép đo và giới hạn từng tính năng](docs/infant-observations.md)
 
-Chạy từ mã nguồn bằng `node server.mjs`, rồi mở [KoBi trên máy này](http://127.0.0.1:8787/). Trọng số không lưu trong Git — để chạy đủ cả 4 mô hình từ mã nguồn trên máy mới:
+## Chạy từ mã nguồn
 
-1. **Cài môi trường (Node 22/24+ và Python 3.10+):**
-   ```powershell
-   py -3.10 -m venv .venv
-   & './.venv/Scripts/python.exe' -m pip install -r tools/requirements-cry.txt openvino kaldi-native-fbank
-   ```
-2. **Tải 4 mô hình vào `.local/`** (không đẩy lên Git):
-   - **YAMNet** (`yamnet.tflite`, Apache 2.0): [TensorFlow Storage](https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/audio_classification/android/lite-model_yamnet_classification_tflite_1.tflite)
-   - **MoveNet SinglePose Lightning int8 v1** (`movenet.tflite`, Apache 2.0): [Kaggle Models](https://www.kaggle.com/models/google/movenet/tfLite/singlepose-lightning-tflite-int8/1)
-   - **YuNet 2023mar** (`yunet.onnx`, MIT): [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet)
-   - **Xác nhận tiếng khóc phòng ồn (chọn 1 trong 2):**
-     - *Khuyến nghị v8 — **SSLAM INT8** (`MIT`, `86,1 MB`):* tải `ta012/SSLAM_AS2M_Finetuned` từ [Hugging Face](https://huggingface.co/ta012/SSLAM_AS2M_Finetuned), xuất & lượng tử hóa OpenVINO IR INT8 bằng `tools/export_sslam_openvino.py` và `tools/quantize_and_eval_sslam_int8.py` để tạo `sslam-babycry-2s-int8.xml/.bin` (khi `BABY_BEATS_MODEL` chứa chữ `sslam`, `server.mjs` tự dùng `--sslam-worker` và ngưỡng `0,10 / 0,05`).
-     - *Hoặc tải sẵn **BEATs** (OpenVINO IR):* lấy `beats-crying-2s.xml/.bin` từ [Hugging Face LZC](https://huggingface.co/manateelazycat/lzc-camera-crying-detect-assets/tree/e94e9a882443d8aa971ec7879dba673d7227ed0b).
-3. **Đặt biến môi trường và chạy:**
-   ```powershell
-   $env:BABY_CRY_PY = (Resolve-Path .venv/Scripts/python.exe).Path
-   $env:BABY_CRY_MODEL = (Resolve-Path .local/yamnet.tflite).Path
-   $env:BABY_POSE_MODEL = (Resolve-Path .local/movenet.tflite).Path
-   $env:BABY_FACE_MODEL = (Resolve-Path .local/yunet.onnx).Path
-   $env:BABY_BEATS_MODEL = (Resolve-Path .local/sslam-babycry-2s-int8.xml).Path
-   node server.mjs
-   ```
-   *(Tùy chọn tăng tốc Windows: biên dịch lõi C++17 trong `native/beats/` để có `kobi-beats.exe` chạy `--sslam-worker` trung vị `34,4 ms`).*
+Từ thư mục gốc của checkout, dùng **Node.js 22 hoặc 24** và **Python 3.12 64-bit** trên Linux hoặc Windows x64. Lần đầu cần Internet để tải phụ thuộc và trọng số, cùng vài GB đĩa trống. Không cần dữ liệu benchmark, GPU hay build C++.
+
+**Linux:**
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r tools/requirements-export.txt
+.venv/bin/python tools/run_source.py
+```
+
+**Windows (PowerShell):**
+
+```powershell
+py -3.12 -m venv .venv
+& './.venv/Scripts/python.exe' -m pip install -r tools/requirements-export.txt
+& './.venv/Scripts/python.exe' tools/run_source.py
+```
+
+Khi hiện `KoBi · http://127.0.0.1:8787`, mở [KoBi trên máy này](http://127.0.0.1:8787/) trong Chrome hoặc Edge và chọn video. Sau lần đầu chỉ cần chạy lại lệnh cuối. Script kiểm SHA-256 trước khi dùng lại tệp và tự đặt biến môi trường cho `node server.mjs`.
+
+- **YAMNet** (Apache 2.0) lấy từ [TensorFlow Storage](https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/audio_classification/android/lite-model_yamnet_classification_tflite_1.tflite).
+- **MoveNet SinglePose Lightning int8 v1** (Apache 2.0) lấy bản sao [Git LFS của STMicroelectronics](https://media.githubusercontent.com/media/STMicroelectronics/stm32ai-modelzoo/1423c78953a830903485135febe1dd98ff31aed8/pose_estimation/movenet/Public_pretrainedmodel_custom_dataset/custom_dataset_person_17kpts/movenet_lightning_a100_192/movenet_singlepose_lightning_a100_192_int8.tflite), SHA-256 `cd7cc22fa946e5d146a7b98d496853e1923e22828d3972d579973f27f91bb105`.
+- **YuNet 2023mar** (MIT) lấy từ [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet).
+- **SSLAM INT8** (MIT): tải [checkpoint Hugging Face đã ghim](https://huggingface.co/ta012/SSLAM_AS2M_Finetuned/tree/4500c5d989436b57b0621418fa49a54ca2ed8dff) → xuất ONNX → chuyển sang OpenVINO IR FP16 → nén INT8 bằng NNCF. Các phiên bản phụ thuộc trực tiếp được ghim trong `tools/requirements-export.txt` và `tools/requirements-cry.txt`.
+
+Bản nguồn dùng worker Python `--sslam-worker` (ngưỡng `0,10 / 0,05`) và giữ model tự dựng tại `.local/source-models/sslam-babycry-2s-local-int8.xml/.bin`, cùng tệp `.json` lưu SHA-256 của cặp tệp local. Không đưa thư mục này lên Git, không đổi tên model local thành tên phát hành. Gói Windows vẫn kiểm SHA-256 phát hành của `sslam-babycry-2s-int8.xml/.bin` và chạy lõi C++17. Với cấu hình thủ công qua `node server.mjs`, đường dẫn `BABY_BEATS_MODEL` cũng có thể trỏ tới [cặp BEATs tương thích cũ](https://huggingface.co/manateelazycat/lzc-camera-crying-detect-assets/tree/e94e9a882443d8aa971ec7879dba673d7227ed0b).
 
 ## Ngữ cảnh cho Codex và Claude Code
 

@@ -11,15 +11,18 @@ import openvino as ov
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def convert_fp16(onnx_path, xml_path):
+    print(f'Converting {onnx_path} -> OpenVINO IR FP16...', flush=True)
+    ov.save_model(ov.convert_model(str(onnx_path)), str(xml_path), compress_to_fp16=True)
+
+
 def main():
     out_dir = ROOT / '.local/infant-research/sslam-ov'
     onnx_path = out_dir / 'sslam-babycry-2s.onnx'
     xml_path = out_dir / 'sslam-babycry-2s.xml'
     bin_path = out_dir / 'sslam-babycry-2s.bin'
 
-    print(f'Converting {onnx_path} -> OpenVINO IR FP16...', flush=True)
-    ov_model = ov.convert_model(str(onnx_path))
-    ov.save_model(ov_model, str(xml_path), compress_to_fp16=True)
+    convert_fp16(onnx_path, xml_path)
     xml_sha = hashlib.sha256(xml_path.read_bytes()).hexdigest()
     bin_sha = hashlib.sha256(bin_path.read_bytes()).hexdigest()
     print(f'Saved IR FP16: xml={xml_path.stat().st_size/1e3:.1f} KB ({xml_sha[:12]}), bin={bin_path.stat().st_size/1e6:.1f} MB ({bin_sha[:12]})', flush=True)

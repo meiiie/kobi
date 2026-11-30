@@ -1,15 +1,11 @@
-"""Export MIT-licensed ta012/SSLAM_AS2M_Finetuned (baby_cry idx 23 sigmoid scalar) to ONNX + OpenVINO IR FP16
-and verify numerical parity and CPU latency (4 threads, 2s causal window = 208x128 fbank)."""
-import hashlib
-import json
+"""Export MIT-licensed SSLAM baby-cry inference to ONNX and save parity references."""
 from pathlib import Path
-import time
 
 import numpy as np
 import torch
 import torch.nn as nn
 
-from evaluate_sslam_room import BABY_CRY_ONLY, kaldi_fbank_sslam, load_eat_direct
+from evaluate_sslam_room import BABY_CRY_ONLY, load_eat_direct
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,9 +21,7 @@ class SSLAMBabyCryScalar(nn.Module):
         return torch.sigmoid(logits[:, BABY_CRY_ONLY])
 
 
-def main():
-    model_dir = ROOT / '.local/infant-research/sslam-as2m'
-    out_dir = ROOT / '.local/infant-research/sslam-ov'
+def export_onnx(model_dir, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     onnx_path = out_dir / 'sslam-babycry-2s.onnx'
 
@@ -51,8 +45,13 @@ def main():
         dynamo=False,
     )
     print(f'ONNX exported: {onnx_path.stat().st_size / 1e6:.1f} MB', flush=True)
+    return onnx_path, wrapper
 
-    # Save reference PyTorch scores on 8 synthetic/real test inputs for OpenVINO parity check
+
+def main():
+    model_dir = ROOT / '.local/infant-research/sslam-as2m'
+    out_dir = ROOT / '.local/infant-research/sslam-ov'
+    _, wrapper = export_onnx(model_dir, out_dir)
     rng = np.random.default_rng(42)
     ref_inputs = []
     ref_scores = []
