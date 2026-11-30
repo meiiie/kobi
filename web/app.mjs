@@ -543,6 +543,7 @@ async function openSession(event) {
     await peer.start(source);
     if (generation !== token) return;
     if (key) rememberKey(key);
+    if (role === 'source') try { sessionStorage.setItem('kobi-mic', $('microphone').checked ? '1' : '0'); } catch {}
     $('disconnect').disabled = false;
     if (source) watchSourceCamera(source, token);
   } catch (error) {
@@ -1077,7 +1078,9 @@ let pairedFromQR = false;
     $('key').value = qrKey;
     if (role === 'source') $('microphone').checked = true;
     pairedFromQR = true;
-  } else if (role === 'source' && storedKey()) $('microphone').checked = true;
+  } else if (role === 'source' && storedKey()) {
+    try { $('microphone').checked = sessionStorage.getItem('kobi-mic') === '1'; } catch {}
+  }
 }
 document.addEventListener('keydown', event => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
