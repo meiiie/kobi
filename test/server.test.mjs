@@ -229,3 +229,12 @@ test('PC hub publishes AI state/events, relays media to companion watch, and rec
   const phoneJoin = relaySessions.join('watch', phoneId);
   assert.ok(phoneJoin.call);
 });
+
+test('hub keeps newest events when an evicted event is republished', () => {
+  const hub = new HubBridge();
+  for (let i = 0; i < 60; i++) hub.publishEvent({ id: 'e' + i, at: 1000 + i, kind: 'motion' });
+  assert.equal(hub.publishEvent({ id: 'old', at: 10, kind: 'motion', feedback: 'correct' }), null);
+  const ids = hub.snapshot().events.map(e => e.id);
+  assert.equal(ids.length, 60);
+  assert.ok(ids.includes('e0') && !ids.includes('old'));
+});
