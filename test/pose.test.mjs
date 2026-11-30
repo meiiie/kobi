@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as pose from '../web/pose.mjs';
+
+test('outer joints need 0.45 confidence while face and torso still accept 0.35', () => {
+  const outer = [9, 10, 13, 14, 15, 16];
+  const points = Array.from({ length: 17 }, (_, i) => [.5, .5, outer.includes(i) ? .449 : .35]);
+  assert.deepEqual(pose.visibleJoints(points, 640, 320), points.map((_, i) => outer.includes(i) ? null : [.5, .5]));
+
+  for (const i of outer) points[i][2] = .45;
+  assert.deepEqual(pose.visibleJoints(points, 640, 320), points.map(() => [.5, .5]));
+});
+
+test('ROI validation rejects malformed coordinates and crops outside the tolerance', () => {
+  const crop = { x: .125, y: .25, w: .5, h: .5 };
+  assert.deepEqual(pose.validRoi(crop), crop);
+  for (const value of [null, [], {}, { ...crop, x: '0.125' }, { ...crop, y: NaN },
+    { ...crop, w: Infinity }, { ...crop, h: -Infinity }, { ...crop, x: -.001 }, { ...crop, y: -.001 },
+    { ...crop, x: 1 }, { ...crop, y: 1 }, { ...crop, w: .049 }, { ...crop, h: .049 },
+    { ...crop, w: .877 }, { ...crop, h: .752 }]) {
+    assert.equal(pose.validRoi(value), null);
+  }
+});
+
+test('ROI validation clamps minor overshoot and returns a reusable minimum-size crop', () => {
+  assert.deepEqual(pose.validRoi({ x: .875, y: .75, w: .126, h: .251 }),
+    { x: .875, y: .75, w: .125, h: .25 });
+  const clamped = pose.validRoi({ x: .9505, y: .9505, w: .05, h: .05 });
+  assert.deepEqual(clamped, { x: .95, y: .95, w: .05, h: .05 });
+  assert.deepEqual(pose.validRoi(clamped), clamped);
+});
+
+function poseFixture(t, { width = 2304, faceDetector = true } = {}) {
+  const draws = [];
+  function canvas() {
+    const surface = {};
+    const ctx = {
+      canvas: surface,
+      drawImage: (...args) => draws.push({ target: surface, args }),
+      fillRect() {},
+      getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      translate() {},
+      strokeRect() {},
+    };
+    surface.getContext = () => ctx;
+    return surface;
+  }
+  globalThis.document = { createElement: canvas, hidden: false };
+  t.after(() => { delete globalThis.document; });
+  const video = { videoWidth: width, videoHeight: 1296, currentTime: 0, paused: false };
+  const requests = [];
+  const scorer = {
+    request(kind, rgb) {
+      requests.push([kind, rgb.length]);
+      return kind === 'face' ? { boxes: [] } : { points: [] };
+    },
+  };
+  const errors = [];
+  const tracker = new pose.VideoPose(canvas(), () => errors.push('inference failed'), () => {}, faceDetector, scorer);
+  t.after(() => assert.deepEqual(errors, []));
+  const sample = (seconds, crop) => {
+    video.currentTime = seconds;
+    return tracker.sample(video, crop);
+  };
+  return { video, tracker, sample, draws, requests };
+}
+
+for (const [name, width, crop, expected] of [
+  ['uncropped 3MP', 2304, undefined, 'Chưa thấy mặt · Bấm Chọn vùng quanh bé'],
+  ['nearly full width and height', 1280, { x: 0, y: 0, w: .99, h: .99 }, 'Chưa thấy mặt · Bấm Chọn vùng quanh bé'],
+  ['cropped width', 2304, { x: .25, y: 0, w: .5, h: 1 }, 'Chưa tìm thấy khuôn mặt'],
+  ['cropped height', 2304, { x: 0, y: .25, w: 1, h: .5 }, 'Chưa tìm thấy khuôn mặt'],
+  ['narrow frame', 1279, undefined, 'Chưa tìm thấy khuôn mặt'],
+]) {
+  test(`zero-face guidance after one second on ${name}`, async t => {
+    const { tracker, sample } = poseFixture(t, { width });
+    await sample(0, crop);
+    await sample(.5, crop);
+    await sample(.999, crop);
+    assert.equal(tracker.label, '');
+    await sample(1, crop);
+    assert.equal(tracker.label, expected);
+  });
+}
+
+test('face and pose inference share one letterboxed crop of the 3MP video', async t => {
+  const { video, sample, draws, requests } = poseFixture(t);
+  await sample(0, { x: .25, y: .25, w: .5, h: .5 });
+  assert.equal(draws.length, 2);
+  assert.equal(draws[0].target.width, 640);
+  assert.deepEqual(draws[0].args, [video, 576, 324, 1152, 648, 0, 140, 640, 360]);
+  assert.equal(draws[1].target.width, 192);
+  assert.deepEqual(draws[1].args, [draws[0].target, 0, 0, 192, 192]);
+  assert.deepEqual(requests.sort(), [['face', 640 * 640 * 3], ['pose', 192 * 192 * 3]]);
+});
+
+test('pose-only inference still letterboxes the crop directly from the video', async t => {
+  const { video, sample, draws, requests } = poseFixture(t, { faceDetector: false });
+  await sample(0, { x: .25, y: .25, w: .5, h: .5 });
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].target.width, 192);
+  assert.deepEqual(draws[0].args, [video, 576, 324, 1152, 648, 0, 42, 192, 108]);
+  assert.deepEqual(requests, [['pose', 192 * 192 * 3]]);
+});

@@ -1,5 +1,5 @@
 import { EventJournal, crySourceNames, eventNames, feedbackNames, observerLabels } from './events.mjs';
-import { VideoPose } from './pose.mjs';
+import { validRoi, VideoPose } from './pose.mjs';
 import { CryAudio } from './cry-audio.mjs';
 import { CryEpisodes, CrySourceAttribution, LiveMonitor, MotionDetector, SustainedCry } from './monitor.mjs';
 import { LocalPeer } from './peer.mjs';
@@ -57,6 +57,7 @@ let hubCmdSeq = 0;
 let source;
 let fileURL;
 let rtspActive = false;
+let rtspIp;
 let rtspPlayer;
 let resumeRtsp;
 let fileResult = '';
@@ -69,6 +70,7 @@ let networkOK = true;
 let quality = null;
 let poorSamples = 0;
 let lastSample = 0;
+let lastPoseSample = -Infinity;
 let region;
 let selecting = false;
 let anchor;
@@ -350,6 +352,7 @@ function clearVideo() {
   quality = null;
   poorSamples = 0;
   lastSample = 0;
+  lastPoseSample = -Infinity;
   $('mute').disabled = true;
   $('analyze-audio').disabled = true;
 }
@@ -367,8 +370,11 @@ function showStream(stream, epoch) {
     if (now - lastSample >= 210) {
       lastSample = now;
       samplePicture();
-      if (pose && !selecting && quality === true && !poorSamples) void pose.sample(video, region ?? undefined);
-      else if (pose) pose.reset();
+      if (selecting || quality !== true || poorSamples) pose?.reset();
+    }
+    if (pose && !selecting && quality === true && !poorSamples && now - lastPoseSample >= 340) {
+      lastPoseSample = now;
+      void pose.sample(video, region ?? undefined);
     }
     renderStatus();
   };
@@ -541,6 +547,7 @@ async function closeSession(keepStats = false) {
   const wasRtsp = rtspActive;
   fileURL = null;
   rtspActive = false;
+  rtspIp = null;
   rtspPlayer = null;
   resumeRtsp = null;
   peer = null;
@@ -815,6 +822,9 @@ async function openRtsp(event) {
     $('rtsp-pass').value = '';
     try { localStorage.setItem('kobi-rtsp-ip', ip); localStorage.setItem('kobi-rtsp-user', user); } catch {}
     rtspActive = true;
+    rtspIp = ip;
+    try { region = validRoi(JSON.parse(localStorage.getItem('kobi-rtsp-roi:' + ip))); } catch {}
+    if (region) setBtnText($('roi'), 'Đổi vùng');
     $('camera-label').textContent = `Camera IP · ${ip}`;
     $('transport').textContent = `RTSP (${data.video}${data.audio ? ' · ' + data.audio : ''})`;
     $('disconnect').disabled = false;
@@ -1050,11 +1060,21 @@ viewport.addEventListener('drop', event => {
   const dropped = event.dataTransfer?.files?.[0];
   if (dropped) void openFile(dropped);
 });
+function saveRtspRegion() {
+  if (!rtspActive || !rtspIp) return;
+  const key = 'kobi-rtsp-roi:' + rtspIp;
+  try {
+    if (region) localStorage.setItem(key, JSON.stringify(region));
+    else localStorage.removeItem(key);
+  } catch {}
+}
 $('roi').addEventListener('click', () => {
   selecting = !selecting;
+  anchor = null;
   pose?.reset();
   crySource.reset();
-  if (region) region = null;
+  region = null;
+  if (!selecting) saveRtspRegion();
   setBtnText($('roi'), selecting ? 'Hủy chọn' : 'Chọn vùng');
   $('roi').setAttribute('aria-pressed', String(selecting));
   $('clear-roi').hidden = true;
@@ -1064,7 +1084,9 @@ $('roi').addEventListener('click', () => {
 });
 $('clear-roi').addEventListener('click', () => {
   region = null;
+  anchor = null;
   selecting = false;
+  saveRtspRegion();
   pose?.reset();
   crySource.reset();
   motion.reset();
@@ -1085,10 +1107,11 @@ viewport.addEventListener('pointermove', event => {
   region = { x: Math.min(anchor.x, end.x), y: Math.min(anchor.y, end.y), w: Math.abs(anchor.x - end.x), h: Math.abs(anchor.y - end.y) };
   placeRegion();
 });
-function endSelection() {
+function endSelection(event) {
   if (!anchor) return;
   anchor = null;
-  if (!region || region.w < 0.05 || region.h < 0.05) region = null;
+  region = event.type === 'pointercancel' ? null : validRoi(region);
+  saveRtspRegion();
   selecting = false;
   motion.reset();
   viewport.classList.remove('selecting');

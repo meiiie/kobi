@@ -2,15 +2,28 @@ const size = 192;
 const fullFrame = { x: 0, y: 0, w: 1, h: 1 };
 const links = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12],
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16]];
+const outerJoints = new Set([9, 10, 13, 14, 15, 16]);
+
+export function validRoi(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { x, y, w, h } = value;
+  const minSize = 0.05;
+  if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || x >= 1 || y >= 1 ||
+      w < minSize || h < minSize || x + w > 1.001 || y + h > 1.001) return null;
+
+  const left = Math.min(x, 1 - minSize), top = Math.min(y, 1 - minSize);
+  return { x: left, y: top, w: Math.min(w, 1 - left), h: Math.min(h, 1 - top) };
+}
 
 // Transform the model's square input back into the original video coordinates.
 export function visibleJoints(points, width, height) {
   const scale = size / Math.max(width, height);
   const w = width * scale, h = height * scale;
-  const joints = points.map(([y, x, score]) => {
+  const joints = points.map(([y, x, score], index) => {
     const px = (x * size - (size - w) / 2) / w;
     const py = (y * size - (size - h) / 2) / h;
-    return score >= 0.35 && px >= 0 && px <= 1 && py >= 0 && py <= 1 ? [px, py] : null;
+    const threshold = outerJoints.has(index) ? 0.45 : 0.35;
+    return score >= threshold && px >= 0 && px <= 1 && py >= 0 && py <= 1 ? [px, py] : null;
   });
   const torso = [5, 6, 11, 12].filter(i => joints[i]).length;
   return torso >= 3 && joints.filter(Boolean).length >= 5 ? joints : [];
@@ -32,7 +45,7 @@ function inputCanvas(edge) {
   return { ctx: canvas.getContext('2d', { willReadFrequently: true }), rgb: new Uint8Array(edge * edge * 3) };
 }
 
-async function infer({ctx, rgb}, video, crop, kind, signal, scorer) {
+function drawVideoCrop(ctx, video, crop) {
   const edge = ctx.canvas.width;
   const sw = video.videoWidth * crop.w, sh = video.videoHeight * crop.h;
   const scale = edge / Math.max(sw, sh);
@@ -41,6 +54,10 @@ async function infer({ctx, rgb}, video, crop, kind, signal, scorer) {
   ctx.fillRect(0, 0, edge, edge);
   ctx.drawImage(video, video.videoWidth * crop.x, video.videoHeight * crop.y, sw, sh,
     (edge - w) / 2, (edge - h) / 2, w, h);
+}
+
+async function infer({ctx, rgb}, kind, signal, scorer) {
+  const edge = ctx.canvas.width;
   const rgba = ctx.getImageData(0, 0, edge, edge).data;
   for (let i = 0, j = 0; i < rgba.length; i += 4) {
     rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2];
@@ -73,9 +90,11 @@ export class VideoPose {
     const { videoWidth: width, videoHeight: height, currentTime } = video;
     try {
       const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(8000)]);
+      drawVideoCrop(this.faceCtx?.ctx ?? this.ctx.ctx, video, crop);
+      if (this.faceCtx) this.ctx.ctx.drawImage(this.faceCtx.ctx.canvas, 0, 0, size, size);
       const [body, face] = await Promise.allSettled([
-        infer(this.ctx, video, crop, 'pose', signal, this.scorer),
-        this.faceCtx ? infer(this.faceCtx, video, crop, 'face', signal, this.scorer) : null,
+        infer(this.ctx, 'pose', signal, this.scorer),
+        this.faceCtx ? infer(this.faceCtx, 'face', signal, this.scorer) : null,
       ]);
       if (this.controller.signal.aborted || epoch !== this.epoch || document.hidden || video.paused) return;
       const delay = video.currentTime - currentTime;
@@ -91,7 +110,9 @@ export class VideoPose {
       if (this.faceCtx && !boxes) this.label = 'Đang chờ bộ nhận diện mặt';
       else if (boxes?.length > 1) this.label = 'Có nhiều khuôn mặt';
       else if (this.unclearSince != null && currentTime - this.unclearSince >= 1) {
-        this.label = this.faceCtx ? 'Chưa tìm thấy khuôn mặt' : 'Chưa theo dõi được mũi và mắt';
+        if (!this.faceCtx) this.label = 'Chưa theo dõi được mũi và mắt';
+        else if (width >= 1280 && crop.w >= 0.99 && crop.h >= 0.99) this.label = 'Chưa thấy mặt · Bấm Chọn vùng quanh bé';
+        else this.label = 'Chưa tìm thấy khuôn mặt';
       }
       if (this.faceCtx && (!boxes || boxes.length > 1)) this.face.reset();
       else if (this.face.sample(joints, currentTime)) this.onFaceChange('faceLost', currentTime);
