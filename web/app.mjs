@@ -548,6 +548,7 @@ async function openSession(event) {
     if (role === 'source') try { sessionStorage.setItem('kobi-mic', $('microphone').checked ? '1' : '0'); } catch {}
     $('disconnect').disabled = false;
     if (source) watchSourceCamera(source, token);
+    void holdScreen();
   } catch (error) {
     if (generation !== token) return;
     await closeSession();
@@ -556,8 +557,25 @@ async function openSession(event) {
   }
 }
 
+let screenLock = null;
+let screenPending = false;
+async function holdScreen() {
+  if (role !== 'source' || !peer || document.hidden || screenLock || screenPending || !navigator.wakeLock) return;
+  const owner = generation;
+  screenPending = true;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (owner !== generation || !peer) return void lock.release().catch(() => {});
+    screenLock = lock;
+    lock.addEventListener('release', () => { if (screenLock === lock) screenLock = null; });
+  } catch {} finally {
+    screenPending = false;
+  }
+}
+
 async function closeSession(keepStats = false) {
   const closing = ++generation;
+  screenLock?.release().catch(() => {});
   const previousPeer = peer;
   const previousFile = fileURL;
   fileURL = null;
@@ -1107,7 +1125,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (fileURL) pauseFile();
     else stopAnalysis();
-  } else if (peer && liveAudioWanted && !analysis && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
+  } else void holdScreen();
+  if (!document.hidden && peer && liveAudioWanted && !analysis && remote?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)) void toggleAnalysis();
   renderStatus();
 });
 window.addEventListener('pagehide', () => { void closeSession(); });
