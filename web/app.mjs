@@ -811,23 +811,51 @@ async function openRtsp(event) {
     monitor.replace('rtsp-' + current);
     video.src = `/api/rtsp/stream?t=${Date.now()}`;
     video.onerror = () => { if (generation === current) void closeSession().then(() => message('Luồng Camera IP bị ngắt. Bấm Kết nối Camera IP để nối lại.')); };
-    await video.play();
-    if (generation !== current) return;
-    if (config.pose) startPose();
-    showStream(null, 'rtsp-' + current);
-    remote = video.captureStream?.();
-    const bindRtspAudio = () => {
+    const attachRtspTracks = () => {
       if (generation !== current || !rtspActive) return;
-      const hasAudio = Boolean(remote?.getAudioTracks().length);
-      $('mute').disabled = !hasAudio;
-      $('analyze-audio').disabled = !hasAudio;
-      $('audio-state').textContent = hasAudio ? audioEngineLabel() : 'Không có luồng âm thanh';
-      if (hasAudio && config.cry && !analysis) void toggleAnalysis();
+      if (config.pose && !pose) startPose();
+      showStream(null, 'rtsp-' + current);
+      if (!remote) {
+        remote = video.captureStream?.();
+        const bindRtspAudio = () => {
+          if (generation !== current || !rtspActive) return;
+          const hasAudio = Boolean(remote?.getAudioTracks().length);
+          $('mute').disabled = !hasAudio;
+          $('analyze-audio').disabled = !hasAudio;
+          $('audio-state').textContent = hasAudio ? audioEngineLabel() : 'Không có luồng âm thanh';
+          if (hasAudio && config.cry && !analysis) void toggleAnalysis();
+        };
+        bindRtspAudio();
+        remote?.addEventListener?.('addtrack', () => { bindRtspAudio(); scheduleRelay(); });
+      }
+      scheduleRelay();
+      publishHubState();
     };
-    bindRtspAudio();
-    remote?.addEventListener?.('addtrack', () => { bindRtspAudio(); scheduleRelay(); });
-    scheduleRelay();
-    publishHubState();
+    const startPlayback = async () => {
+      if (generation !== current || !rtspActive) return;
+      try {
+        await video.play();
+        if (generation !== current || !rtspActive) return;
+        message();
+        attachRtspTracks();
+      } catch (playErr) {
+        if (generation !== current || !rtspActive) return;
+        if (playErr?.name === 'AbortError' || playErr?.name === 'NotAllowedError') {
+          message('Giữ tab KoBi mở (hoặc bấm vào khung hình) để trình duyệt phát Camera IP.');
+          const retry = () => {
+            if (document.hidden || generation !== current || !rtspActive) return;
+            document.removeEventListener('visibilitychange', retry);
+            viewport.removeEventListener('click', retry);
+            void startPlayback();
+          };
+          document.addEventListener('visibilitychange', retry);
+          viewport.addEventListener('click', retry);
+          return;
+        }
+        throw playErr;
+      }
+    };
+    await startPlayback();
   } catch (err) {
     if (generation !== current) return;
     await closeSession();
@@ -987,8 +1015,11 @@ $('replay').addEventListener('close', () => {
   player.load();
 });
 viewport.addEventListener('click', () => {
-  if (video.srcObject) void video.play().catch(() => {});
+  if (video.srcObject || rtspActive) void video.play().catch(() => {});
   else if (config?.localFiles && lastState === 'idle') $('file').click();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && rtspActive && video.paused) void video.play().catch(() => {});
 });
 viewport.addEventListener('dragover', event => {
   if (!config?.localFiles) return;
