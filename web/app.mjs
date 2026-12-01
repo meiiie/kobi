@@ -1314,6 +1314,113 @@ $('export-journal').addEventListener('click', () => {
   const data = { schema: 1, exportedAt: now.toISOString(), summary: summarizeEvents(rows), events };
   downloadJson(data, `KoBi-nhat-ky-${date}.json`);
 });
+const nekoStatusLabels = { ok: 'Ổn định', warn: 'Cần kiểm tra', attention: 'Cần chú ý' };
+function renderNekoReport(report) {
+  const box = $('neko-report');
+  if (!box) return;
+  box.replaceChildren();
+  if (!report) { box.hidden = true; return; }
+  const head = document.createElement('div');
+  head.className = 'neko-report-head';
+  const badge = document.createElement('span');
+  badge.className = 'neko-badge';
+  badge.dataset.status = report.status || 'ok';
+  badge.textContent = nekoStatusLabels[report.status] || 'Nhận định';
+  const meta = document.createElement('span');
+  meta.className = 'neko-meta';
+  const sec = Number.isFinite(report.elapsedMs) ? `${(report.elapsedMs / 1000).toFixed(1)}s` : '';
+  meta.textContent = report.source === 'neko-core'
+    ? `Neko Core${report.version ? ' ' + report.version : ''}${sec ? ' · ' + sec : ''}`
+    : `Tóm tắt cục bộ${sec ? ' · ' + sec : ''}`;
+  head.append(badge, meta);
+  box.append(head);
+  if (report.headline) {
+    const h = document.createElement('p');
+    h.className = 'neko-headline';
+    h.textContent = report.headline;
+    box.append(h);
+  }
+  if (report.summary) {
+    const s = document.createElement('p');
+    s.className = 'neko-summary';
+    s.textContent = report.summary;
+    box.append(s);
+  }
+  const addList = (title, items) => {
+    if (!Array.isArray(items) || !items.length) return;
+    const ul = document.createElement('ul');
+    ul.className = 'neko-list';
+    for (const item of items) {
+      const li = document.createElement('li');
+      const b = document.createElement('b');
+      b.textContent = title + ': ';
+      li.append(b, document.createTextNode(String(item)));
+      ul.append(li);
+    }
+    box.append(ul);
+  };
+  addList('Hệ thống', report.systemIssues);
+  addList('Gợi ý', report.recommendations);
+  const foot = document.createElement('div');
+  foot.className = 'neko-foot';
+  const note = document.createElement('span');
+  note.textContent = 'Chỉ phân tích số liệu · Không gửi hình/tiếng';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'neko-close';
+  close.textContent = 'Ẩn';
+  close.addEventListener('click', () => { box.hidden = true; });
+  foot.append(note, close);
+  box.append(foot);
+  box.hidden = false;
+}
+$('neko-analyze')?.addEventListener('click', async () => {
+  const btn = $('neko-analyze');
+  if (!btn || btn.disabled) return;
+  const rows = filteredJournalRows();
+  const events = rows.slice(0, 120).map(row => ({
+    at: row.at,
+    kind: row.kind,
+    score: Number.isFinite(row.score) ? row.score : null,
+    feedback: typeof row.feedback === 'string' && Object.hasOwn(feedbackNames, row.feedback) ? row.feedback : null,
+    ...(typeof row.source === 'string' && Object.hasOwn(crySourceNames, row.source) ? { source: row.source } : {}),
+  }));
+  btn.disabled = true;
+  btn.textContent = 'Đang nhận định…';
+  try {
+    const response = await fetch('/api/neko/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        summary: summarizeEvents(rows),
+        events,
+        client: {
+          feedState: lastState || 'idle',
+          transport: $('transport')?.textContent || 'unknown',
+          roiActive: Boolean(region),
+          aiAudioOn: $('analyze-audio')?.getAttribute('aria-pressed') === 'true',
+          aiPoseOn: $('pose')?.getAttribute('aria-pressed') === 'true',
+          inspectAiOn: inspectAi,
+        },
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Không chạy được nhận định Neko Core.');
+    renderNekoReport(data);
+  } catch (error) {
+    renderNekoReport({
+      status: 'warn',
+      source: 'local-fallback',
+      headline: 'Chưa nhận được phản hồi từ Neko Core',
+      summary: error?.message || 'Vui lòng thử lại sau vài giây.',
+      systemIssues: [],
+      recommendations: [],
+    });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Nhận định Neko';
+  }
+});
 $('filter-toggle').addEventListener('click', () => {
   const open = $('filter-bar').hidden;
   $('filter-bar').hidden = !open;
@@ -1654,6 +1761,7 @@ try {
       document.querySelector('nav').hidden = true;
       $('pair-btn').hidden = !config.hasPairing;
       $('rtsp-box').hidden = !config.rtsp;
+      if ($('neko-analyze')) $('neko-analyze').hidden = !config.neko;
     }
     $('connect').textContent = role === 'source' ? 'Bắt đầu phát' : 'Kết nối';
     $('connect-hint').textContent = config.localViewer

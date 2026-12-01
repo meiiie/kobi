@@ -9,6 +9,7 @@ import { ModelWorker, pcmBytes, poseBytes, beatsBytes, faceBytes } from './lib/c
 import { HeadPoseWorker } from './lib/head-worker.mjs';
 import { HubBridge } from './lib/hub.mjs';
 import { mp4Children, rebaseClipFragments } from './lib/mp4-clip.mjs';
+import { NekoAnalyst } from './lib/neko-analyst.mjs';
 import { SessionError, Sessions } from './lib/sessions.mjs';
 
 const assets = new Map([
@@ -349,6 +350,7 @@ export function makeServer({
   host = '127.0.0.1', tls = null, tokens = null, sessions = new Sessions(), relaySessions = new Sessions(), hub = new HubBridge(),
   classifier = null, pose = null, beats = null, face = null, head = null,
   localViewer = false, pairing = null,
+  neko = localViewer ? new NekoAnalyst() : null,
   rtspPython = findRtspPython(process.env),
   rtspScript = fileURLToPath(new URL('./tools/rtsp_bridge.py', import.meta.url)),
 } = {}) {
@@ -405,6 +407,8 @@ export function makeServer({
           localFiles, localViewer,
           hasPairing: Boolean(localViewer && pairing),
           rtsp: rtspAvailable,
+          neko: Boolean(localViewer && neko?.available),
+          stayAwake: process.env.KOBI_STAY_AWAKE === '1',
           cry: Boolean(classifier), pose: Boolean(pose), beats: Boolean(beats), face: Boolean(face),
           headPose: Boolean(head),
           beatsModel: isSslam ? 'sslam-int8' : beats ? 'beats' : null,
@@ -576,6 +580,27 @@ export function makeServer({
           return;
         }
         reply(response, 404, { error: 'Không tìm thấy.' });
+        return;
+      }
+      if (url.pathname === '/api/neko/analyze') {
+        if (!localViewer || !['127.0.0.1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) {
+          throw new SessionError(403, 'Chỉ trạm PC cục bộ hỗ trợ nhận định Neko Core.');
+        }
+        if (request.method !== 'POST') throw new SessionError(405, 'Phương thức không hợp lệ.');
+        if (origin !== `http://${authority}`) throw new SessionError(403, 'Yêu cầu cần đến từ KoBi trên PC.');
+        if (!neko) throw new SessionError(404, 'Neko Core chưa sẵn sàng.');
+        const body = await readBody(request);
+        request.socket?.setTimeout(0);
+        try {
+          const report = await neko.analyze(body, {
+            rtspReady: Boolean(rtsp?.ready),
+            rtspClients: rtsp?.clients?.size ?? 0,
+            stayAwake: process.env.KOBI_STAY_AWAKE === '1',
+          });
+          if (!response.destroyed) reply(response, 200, report);
+        } catch (err) {
+          throw new SessionError(err?.status ?? 502, err?.message || 'Không chạy được nhận định Neko Core.');
+        }
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/pairing') {

@@ -6,10 +6,41 @@ param(
     [switch]$PrepareOnly,
     [switch]$OpenViewer,
     [switch]$ShowKeys,
-    [switch]$Json
+    [switch]$Json,
+    [switch]$AllowDisplaySleep
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
+
+function Enable-KoBiStayAwake([bool]$KeepDisplayOn) {
+    if (-not ('KoBiStayAwake' -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class KoBiStayAwake {
+    private const uint ES_CONTINUOUS = 0x80000000u;
+    private const uint ES_SYSTEM_REQUIRED = 0x00000001u;
+    private const uint ES_DISPLAY_REQUIRED = 0x00000002u;
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+    public static bool Enable(bool keepDisplay) {
+        uint flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED | (keepDisplay ? ES_DISPLAY_REQUIRED : 0u);
+        return SetThreadExecutionState(flags) != 0u;
+    }
+    public static void Disable() {
+        SetThreadExecutionState(ES_CONTINUOUS);
+    }
+}
+"@
+    }
+    return [KoBiStayAwake]::Enable($KeepDisplayOn)
+}
+
+function Disable-KoBiStayAwake {
+    if ('KoBiStayAwake' -as [type]) {
+        [KoBiStayAwake]::Disable()
+    }
+}
 
 function Test-PrivateIp([string]$Value) {
     $parsed = $null
@@ -275,8 +306,18 @@ try {
     Remove-Item Env:BABY_TLS_KEY, Env:BABY_TLS_CERT -ErrorAction SilentlyContinue
     $nodeArgs = @((Join-Path $repo 'server.mjs'))
     if ($OpenViewer) { $nodeArgs += '--open-watch' }
-    & $node @nodeArgs
-    exit $LASTEXITCODE
+    $stayAwakeOn = Enable-KoBiStayAwake (-not $AllowDisplaySleep)
+    $env:KOBI_STAY_AWAKE = if ($stayAwakeOn) { '1' } else { '0' }
+    if ($stayAwakeOn) {
+        if ($AllowDisplaySleep) { Write-Host 'Giu he thong thuc (cho phep tat man hinh): Dang bat' }
+        else { Write-Host 'Giu may thuc (chong Modern Standby): Dang bat' }
+    }
+    try {
+        & $node @nodeArgs
+        exit $LASTEXITCODE
+    } finally {
+        Disable-KoBiStayAwake
+    }
 } catch {
     if ($Json) { [ordered]@{ state = 'blocked'; reason = $_.Exception.Message } | ConvertTo-Json -Compress }
     else { [Console]::Error.WriteLine($_.Exception.Message) }

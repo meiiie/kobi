@@ -168,6 +168,7 @@
             </div>
             <div class="journal-actions">
               <button id="filter-toggle" class="chip-btn" type="button" aria-expanded="false">Lọc</button>
+              <button id="neko-analyze" class="ghost small" type="button" hidden title="Nhờ Neko Core nhận định nhật ký và sức khỏe máy (chỉ gửi số liệu, không gửi hình/tiếng)">Nhận định Neko</button>
               <button id="export-journal" class="ghost small" type="button" hidden>Xuất nhật ký</button>
             </div>
           </div>
@@ -176,6 +177,7 @@
             <label class="filter"><span>Ngày</span><input id="day" type="date"></label>
           </div>
           <div id="journal-summary" class="journal-summary" hidden></div>
+          <section id="neko-report" class="neko-report" hidden aria-live="polite"></section>
           <div class="journal-empty" id="journal-empty"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M14 8h24v31H14a5 5 0 0 1 0-10h24M14 8a5 5 0 0 0-5 5v21"/><path d="M20 15h12m-12 6h8M14 34h24"/></svg><p id="empty" class="empty-note">Chưa có sự kiện.</p><p class="empty-detail">Các mốc trong phiên sẽ xuất hiện ở đây.</p></div>
           <ol id="events" aria-label="Sự kiện mới nhất"></ol>
           <div class="journal-foot">
